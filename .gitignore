@@ -1,0 +1,7 @@
+build/
+externals/JUCE/
+tests/*.exe
+tests/*.obj
+tests/*.pdb
+*.user
+.vs/
