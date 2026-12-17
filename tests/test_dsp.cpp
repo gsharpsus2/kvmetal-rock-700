@@ -189,6 +189,51 @@ int main() {
         check(thd > 0.04 && thd < 0.06, "power: THD 4..6% at 65 W (spec 5%)");
     }
 
+    // ---- 6b. Clean channel at the nominal input (100 mV, spec) ----
+    // Normal channel, cabinet off, no reverb, 1 kHz sine. The clean channel must
+    // stay clean at moderate volume and reach about rated power only at Volume 10.
+    {
+        struct Clean { double watts; double thd; };
+        auto cleanAt = [&](double volume, double amp) {
+            Settings s;
+            s.drive = false;
+            s.cabinet = false;
+            s.reverb = 0.0;
+            s.volumeN = volume;
+            Channel ch;
+            ch.prepare(fs);
+            ch.setSettings(s);
+            const int skip = static_cast<int>(fs * 0.4);  // whole cycles of 1 kHz
+            const int n = static_cast<int>(fs);            // 1 s
+            std::vector<double> y;
+            y.reserve(n);
+            for (int i = 0; i < skip + n; ++i) {
+                const double out = ch.process(amp * std::sin(2.0 * kPi * 1000.0 * i / fs));
+                if (i >= skip) y.push_back(out * rock700::config::kSpeakerFullScale);
+            }
+            auto harm = [&](int k) {
+                double sc = 0.0, ss = 0.0;
+                for (int i = 0; i < n; ++i) {
+                    const double ph = 2.0 * kPi * k * 1000.0 * i / fs;
+                    sc += y[i] * std::cos(ph);
+                    ss += y[i] * std::sin(ph);
+                }
+                return 2.0 / n * std::sqrt(sc * sc + ss * ss);
+            };
+            const double a1 = harm(1);
+            double harmSq = 0.0;
+            for (int k = 2; k <= 9; ++k) harmSq += std::pow(harm(k), 2);
+            const double vrms = a1 / std::sqrt(2.0);
+            return Clean{ vrms * vrms / 8.0, std::sqrt(harmSq) / a1 };
+        };
+        const Clean v7 = cleanAt(7.0, 0.1);
+        const Clean v10 = cleanAt(10.0, 0.1);
+        std::printf("      nominal 100 mV: vol 7 = %.1f W THD %.2f%%, vol 10 = %.1f W THD %.2f%%\n",
+                    v7.watts, 100.0 * v7.thd, v10.watts, 100.0 * v10.thd);
+        check(v7.thd < 0.01, "clean: THD under 1% at Volume 7 with 100 mV in");
+        check(v10.watts > 50.0 && v10.watts < 75.0, "clean: about rated power (50..75 W) at Volume 10 with 100 mV in");
+    }
+
     // ---- 7. Cabinet on/off (separate tab in the plugin) ----
     {
         Settings on, off;
@@ -202,7 +247,9 @@ int main() {
         const Measure b1k = runSine(on, fs, 1000.0, 0.002);
         std::printf("      cabinet on/off: 60 Hz x%.2f, 1 kHz x%.2f\n",
                     b60.rms / a60.rms, b1k.rms / a1k.rms);
-        check(b60.rms < a60.rms * 0.5, "cabinet: bass below 60 Hz cut by more than 6 dB");
+        // Open back: the bass rolls off, but less steeply than a sealed box (about x0.27 there).
+        const double r60 = b60.rms / a60.rms;
+        check(r60 > 0.3 && r60 < 0.6, "cabinet: open back, 60 Hz cut by about 4..10 dB");
         check(std::fabs(b1k.rms / a1k.rms - 1.0) < 0.25, "cabinet: 1 kHz within about 2 dB");
     }
 

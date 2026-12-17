@@ -201,9 +201,9 @@ CabinetPage::CabinetPage(juce::AudioProcessorValueTreeState& apvts) {
 
     info_.setText(
         "Speaker: stock 12-inch, 8 ohm, 75 W (P/N 025923).\n"
-        "Closed-back 1x12 box. Speaker and box values are ESTIMATES:\n"
+        "Open-back 1x12 (no rear panel). Speaker and roll-off values are ESTIMATES:\n"
         "the Thiele-Small parameters are not published.\n\n"
-        "Turn the cabinet off to hear the amp output without speaker and box\n"
+        "Turn the cabinet off to hear the amp output without speaker\n"
         "coloration (for example, into a cab-sim plugin of your own).",
         juce::dontSendNotification);
     info_.setJustificationType(juce::Justification::topLeft);

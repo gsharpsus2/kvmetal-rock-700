@@ -61,18 +61,28 @@ This is also the default state of a new instance.
 | Reverb tank | Accutronics 8EB2C1B | Parts list |
 | Speaker | Fender Special Design 12", 8 ohm, 75 W (P/N 025923) | Parts list |
 | Calibration 1 | 8 mV at 1 kHz in gives 4.5 V at speaker (GAIN 1, others 5) | Schematic TP1, TP21 |
-| Calibration 2 | 32.25 V peak (65 W into 8 ohm) at 5% THD | Spec; rail chosen to match |
+| Calibration 2 | 32.25 V peak (65 W into 8 ohm) at 5% THD | Spec; knee and rail chosen to match |
+| Nominal input | 100 mV | Service manual spec. Used to set the Normal level (see `kNormalTrim`). |
+| Cabinet | Open back: no rear panel in the cabinet parts list; the speaker is visible from behind | Service manual parts list, owner's memory of the amp |
 
-Calibration 2 is measured in the tests: 4.96% THD at the 65 W point.
+Calibration 2 is measured in the tests: 5.23% THD at the 65 W point.
 
 ## Cabinet model
 
-- Speaker and enclosure are a closed-back 1x12 box: a 2nd-order high-pass at
-  fc = Fs x sqrt(1 + Vas/Vb), Qtc = Qts x sqrt(1 + Vas/Vb).
+- Open-back 1x12: no box, so the rear wave cancels the front at low frequencies.
+  Modelled as a 2nd-order high-pass at 80 Hz, Q 0.707 (no box resonance).
 - Plus a cone-breakup peak (3.2 kHz, +5 dB) and a mic roll-off (6.5 kHz).
-- **Thiele-Small values are estimates** (Fs 80 Hz, Qts 0.45, Vas 40 L, Vb 50 L). The
-  Fender speaker's real values are not published.
+- The bass roll-off is an estimate. The Fender speaker's Thiele-Small values are not
+  published, and the open-back response was not measured.
 - It is a filter model, not a measured IR.
+
+## Power amp and clean level
+
+- The power section is a soft knee, `y = rail * u / (1 + |u|^6)^(1/6)`, not `tanh`.
+  A tanh limiter was already about 1% THD at half power, which made the clean channel
+  distorted early. With the knee: 0.07% at 16 V (half power), 5.2% at 32.25 V.
+- The Normal channel is trimmed so 100 mV (nominal) at Volume 10 gives about 65 W.
+  At Volume 7 the same 100 mV gives about 19 W at 0.13% THD.
 
 ## Presets (page 5 of the owner's manual)
 
@@ -89,15 +99,18 @@ probably within one or two steps. Check them against the page. The values are in
 | `kPostGain` | 0.062 | Fitted so calibration 1 gives 4.5 V. Fitted to one point, not validated. |
 | `kU2aMinDb / kU2aRangeDb` | 24 / 24 dB | GAIN pot R28 network reduced to a range. |
 | `kPowerGain` | 26 | Closed-loop gain of the power amp. Not derived from the feedback network. |
+| `kPowerRail`, knee exponent 6 | 33 V, p = 6 | Chosen so 65 W gives 5% THD and half power stays clean. Not derived from the output stage. |
+| `kNormalTrim` | 0.115 | Sets the Normal level so 100 mV (nominal) at Volume 10 gives about 65 W. The schematic test points are not tied to a known input level, so this is a calibration choice. |
 | Tone stacks | Active shelves and a bell | Passive RC network not fully traced. |
-| Cabinet | See above | Thiele-Small values unknown. |
+| Cabinet | See above | Roll-off frequency and Q are estimates. |
 | Spring reverb | Allpass chain plus two combs | Models the spring character, not the 8EB2C1B tank. |
 | Volume taper | (knob/10)^2 | Approximates a B taper. |
 
 ## Not modeled (yet)
 
 - Full nodal analysis of the tone stacks and the Drive path.
-- The 100 mV nominal input level and >1 MOhm input impedance as separate stages.
+- The input network and the >1 MOhm input impedance. Only the 100 mV nominal level is
+  used, through `kNormalTrim`.
 - SEND/RETURN loop, the LEVEL switch (-16/-7/+4 dB), line out, footswitch.
 - The 1000 model: it has two drive pre-amps (GAIN 1 / GAIN 2) and MID SHIFT. The 700
   has one GAIN knob.

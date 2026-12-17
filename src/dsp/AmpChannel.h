@@ -55,13 +55,17 @@ constexpr double kPostGain = 0.062;     // [E] U3A/U4B/U5A gain, calibrated so t
 // --- Input and levels ---
 constexpr double kTubeInScale = 1.0;    // volts at grid per volt at U2B output [S]
 constexpr double kTubeOutScale = 1.0;   // [E]
+// [E] Normal channel level. The spec gives 100 mV as the nominal input. With
+// this trim, 100 mV at Volume 10 (tone flat) drives the amp to about 65 W
+// (rated). Lower volume settings are proportionally quieter and clean.
+constexpr double kNormalTrim = 0.115;
 
 // --- Volume taper (50 k B pots), volume knob 0..10 ---
 inline double volumeLin(double knob) { const double x = knob / 10.0; return x * x; }
 
 // --- Power amp: TIP142/TIP147 output, rails +/-40 V, 65 W into 8 ohm ---
 constexpr double kPowerGain = 26.0;     // [E] closed-loop gain of the power amp
-constexpr double kPowerRail = 45.0;     // [S] 65 W into 8 ohm at ~5% THD, measured in tests/test_dsp.cpp
+constexpr double kPowerRail = 33.0;     // [E] 65 W into 8 ohm at ~5% THD with the knee in PowerAmp.h (tests/test_dsp.cpp)
 constexpr double kSpeakerFullScale = 80.0;  // digital 1.0 = 80 V at the speaker (headroom; output trim sets the level)
 
 }  // namespace config
@@ -106,7 +110,7 @@ public:
             // Normal: solid-state path, no tube.
             v *= config::kU1aGain;
             v = toneN_.process(v);
-            v *= config::kU1bGain * volN_;
+            v *= config::kU1bGain * volN_ * config::kNormalTrim;
             sPower = v;
         } else {
             // Drive: U2A (GAIN) -> U2B -> 12AX7 -> post gain -> tone -> volume.
