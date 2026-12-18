@@ -5,3 +5,5 @@ tests/*.obj
 tests/*.pdb
 *.user
 .vs/
+__pycache__/
+*.pyc

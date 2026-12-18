@@ -1,108 +1,71 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
-
-// One common-cathode triode gain stage, solved per sample.
-//
-// Model: Koren's triode equation for a 12AX7 (published parameters) combined
-// with the plate load line Vp = Vb - Rp * Ip(Vgk, Vp). The cathode resistor is
-// assumed bypassed by a capacitor, so only the fixed grid bias sets the
-// operating point. The plate equation is solved by a safeguarded Newton
-// iteration, which is what makes the clipping behave like a real stage.
-//
-// Pure C++, no JUCE dependency.
+#include "Biquad.h"
+#include "AnalogParts.h"
 
 namespace rock700 {
 
-// Koren 12AX7 (ECC83) triode constants.
-struct Koren12AX7 {
-    static constexpr double mu = 100.0, ex = 1.4, kg1 = 1060.0, kp = 600.0, kvb = 300.0;
-
-    static double softplus(double x) noexcept {
-        return x > 30.0 ? x : std::log1p(std::exp(x));
-    }
-
-    // Plate current in amperes. vgk: grid-cathode volts. vpk: plate-cathode volts.
-    static double plateCurrent(double vgk, double vpk) noexcept {
-        const double e1 = (vpk / kp) *
-                          softplus(kp * (1.0 / mu + vgk / std::sqrt(kvb + vpk * vpk)));
-        return e1 > 0.0 ? std::pow(e1, ex) / kg1 : 0.0;
-    }
-};
-
-struct TriodeSpec {
-    double vb;     // plate supply (B+) in volts
-    double rp;     // plate load resistor in ohms
-    double vbias;  // fixed grid bias in volts (negative)
-};
-
+// 050377 sheet 1: R31 drives opposed diode-connected halves of V1.
+// The 40 V supply feeds the heater network. TP6/7 are biased by
+// R35/R36 and R38/R37. Include both divider impedances and C20 charge.
 class TriodeStage {
 public:
-    // lpHz: plate-load / Miller roll-off. hpHz: plate coupling high-pass.
-    void prepare(double fs, const TriodeSpec& spec, double lpHz, double hpHz) {
-        spec_ = spec;
-        aHp_ = std::exp(-2.0 * kPi() * hpHz / fs);
-        kLp_ = 1.0 - std::exp(-2.0 * kPi() * lpHz / fs);
-        // Quiescent plate voltage, used to remove the DC offset.
-        vpPrev_ = spec_.vb * 0.5;
-        vpQuiet_ = solvePlate(spec_.vbias);
+    void prepare(double fs) {
+        // Thevenin equivalent looking from V1 into R31 and C20/R39.
+        capR_ = 1/(2*fs*47e-9);
+        load_ = 1e6+capR_;
+        fraction_ = 100e3/(100e3+load_);
+        const double sourceR = fraction_*load_;
+        constexpr double biasR = 1500.*220/1720;
+        // For either conducting half solve Vopen = Vjunction + (Rs+Rb)*I.
+        // The opposite half is below cutoff. Store the common signal node.
+        for (size_t i=0; i<curve_.size(); ++i) {
+            const double open=i*step;
+            double lo=0, hi=open;
+            for (int j=0; j<40; ++j) {
+                const double v=(lo+hi)*.5;
+                if (v+(sourceR+biasR)*current(v-bias)<open) lo=v;
+                else hi=v;
+            }
+            curve_[i]=open-sourceR*current(.5*(lo+hi)-bias);
+        }
+        charge_=0;
+        // U3B: 1 + (R40 || C21) / R41, bilinear transform.
+        const double k = 2 * fs * 22e3 * 1e-9;
+        const double g = 1 + 22e3 / 3.6e3;
+        feedback_.setCoeffs(design::normalise(g + k, g - k, 0, 1 + k, 1 - k, 0));
+        u3b_.prepare(fs);
         reset();
     }
 
-    void reset() noexcept {
-        vpPrev_ = vpQuiet_;
-        hpX_ = 0.0;
-        hpY_ = 0.0;
-        lpY_ = 0.0;
-    }
+    void reset() noexcept { charge_=0; feedback_.reset(); u3b_.reset(); }
 
-    // vin: grid input in volts (AC). Returns the inverted AC plate voltage.
-    double process(double vin) noexcept {
-        // Grid clamp: real grids draw current above about +0.7 V, which stops
-        // runaway. The lower bound is far away and only guards the solver.
-        const double vgk = std::clamp(spec_.vbias + vin, -20.0, 0.7);
-        const double vp = solvePlate(vgk);
-        double x = -(vp - vpQuiet_);
-
-        // Plate coupling high-pass, first order.
-        const double hp = aHp_ * (hpY_ + x - hpX_);
-        hpX_ = x;
-        hpY_ = hp;
-
-        // Plate-load low-pass.
-        lpY_ += kLp_ * (hp - lpY_);
-        return lpY_;
+    double process(double tp5) noexcept {
+        const double open = tp5 + fraction_*(charge_-tp5);
+        const double pos = std::min(16.0, std::abs(open)) / step;
+        const auto i = std::min(static_cast<size_t>(pos), curve_.size() - 2);
+        const double v = curve_[i] + (pos - i) * (curve_[i + 1] - curve_[i]);
+        const double i20 = (std::copysign(v,open)-charge_)/load_;
+        charge_ += 2*capR_*i20;
+        const double out = feedback_.process(1e6*i20);
+        return u3b_.process(out);
     }
 
 private:
-    static constexpr double kPi() noexcept { return 3.14159265358979323846; }
-
-    // Finds the plate voltage Vp in [0, Vb] where Vp = Vb - Rp * Ip(vgk, Vp).
-    double solvePlate(double vgk) noexcept {
-        double vp = vpPrev_;
-        double lo = 0.0, hi = spec_.vb;
-        for (int it = 0; it < 10; ++it) {
-            const double ip = Koren12AX7::plateCurrent(vgk, vp);
-            const double g = spec_.vb - spec_.rp * ip - vp;  // decreasing in vp
-            if (g > 0.0) lo = vp; else hi = vp;
-            if (std::fabs(g) < 1e-4) break;
-
-            const double h = 1e-3;
-            const double dip = (Koren12AX7::plateCurrent(vgk, vp + h) - ip) / h;
-            const double dg = -spec_.rp * dip - 1.0;
-            double vnew = vp - g / dg;
-            if (!(vnew > lo && vnew < hi)) vnew = 0.5 * (lo + hi);  // safeguard
-            if (std::fabs(vnew - vp) < 1e-6) { vp = vnew; break; }
-            vp = vnew;
-        }
-        vpPrev_ = vp;
-        return vp;
+    static constexpr double bias = 16.0 * 220 / (1500 + 220);
+    static constexpr double step = 1.0 / 128;
+    static double current(double v) noexcept {
+        // [E] Rutt, Fig. 10, grid current only. Use as a proxy for total
+        // diode current; the cubic extension above 0 V is unmeasured here.
+        const double x = std::max(0.0, v + 0.53);
+        return 3.1e-4 * x * x * x;
     }
-
-    TriodeSpec spec_{};
-    double aHp_ = 0.0, kLp_ = 1.0;
-    double vpPrev_ = 0.0, vpQuiet_ = 0.0;
-    double hpX_ = 0.0, hpY_ = 0.0, lpY_ = 0.0;
+    std::array<double, 2049> curve_{};
+    TL072Output u3b_;
+    double fraction_=0, charge_=0, capR_=0, load_=1;
+    Biquad feedback_;
 };
 
-}  // namespace rock700
+} // namespace rock700

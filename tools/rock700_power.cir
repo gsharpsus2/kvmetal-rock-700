@@ -1,0 +1,141 @@
+Schematic 050377 rev A - coupled supply, V1 and output stage bench
+* Run in a scratch directory with ngspice_con -b. See check_power.py.
+* [E] estimated, not a vendor semiconductor model. Hot start at mains crest.
+.param rw=1.0 mains=50 amp=1.5 tubepeak=4
+.temp 25
+.options method=gear maxord=2 reltol=0.0002
+Vtop a 0 dc 42.4264 sin(0 42.4264 {mains} 0 0 90)
+Vbottom 0 b dc 42.4264 sin(0 42.4264 {mains} 0 0 90)
+Rtop a ac1 {rw}
+Rbottom b ac2 {rw}
+* [E] Vishay 88516 fig 3, 25 C. BV rating for 1N5402.
+.model rect D(is=3n n=1.54 rs=.012 bv=200 cjo=77p)
+D25 ac1 vp rect
+D26 ac2 vp rect
+D27 vn ac1 rect
+D28 vn ac2 rect
+C51 vp 0 2200u
+C52 0 vn 2200u
+C49 vp 0 100n
+C50 vn 0 100n
+R105 vp plus 470
+R106 vp plus 470
+R107 vn minus 470
+R108 vn minus 470
+.model z16 D(bv=16 ibv=50m rs=1)
+D29 0 plus z16
+D30 minus 0 z16
+C53 plus 0 1000u
+C54 0 minus 1000u
+* [E] other loads, excluding bias dividers
+Iplus plus 0 25m
+Iminus 0 minus 25m
+R32 vp heat 470
+R33 vp heat 470
+R34 vp heat 470
+.model z6 D(bv=6.2 ibv=40m rs=1)
+D4 zh heat z6
+D5 0 zh z6
+C19 heat 0 47n
+Rhot heat 0 84
+* TP5 independent excitation, same V1 current proxy as check_front.py
+V5 tp5 0 sin(0 {tubepeak} 1000)
+R31 tp5 v1 100k
+R35 plus tp6 1500
+R36 tp6 0 220
+R37 tp7 0 220
+R38 tp7 minus 1500
+Bva v1 tp6 I=0.00031*max(0,v(v1,tp6)+0.53)^3
+Bvb tp7 v1 I=0.00031*max(0,v(tp7,v1)+0.53)^3
+* GE ET-T3030, no shield. Grid-to-plate capacitance shorted.
+Ca v1 tp6 1.94p
+Cb tp7 v1 2.06p
+C20 v1 grid 47n
+R39 grid 0 1meg
+R40 tp8 neg 22k
+C21 tp8 neg 1n
+R41 neg 0 3600
+B3 tp8 0 V=max(v(minus)+2.5,min(v(plus)-2.5,1e5*v(grid,neg)))
+* TP15 independent gated tone, 120 ms on, then recovery
+Vgate env 0 pwl(0 0 100m 0 101m 1 219m 1 220m 0)
+B15 tp15 0 V={amp}*v(env)*sin(6283.185307*time)
+R80 tp15 div 47k
+R81 div 0 47k
+C41 div input 2.2u
+R82 input 0 47k
+R83 inv foot 3900
+C42 foot 0 2.2u
+R84 inv tap 27k
+C44 tap 0 2.2u
+R86 tap cp1 27k
+R85 inv tp18 680k
+R99 inv cp2 3900
+.model sig D(is=2n n=1.8 rs=.5)
+D13 input inv sig
+D14 inv input sig
+R88 vp tp16 680
+R89 vn tp19 680
+R90 tp16 0 1500
+R91 tp19 0 1500
+C45 tp16 boot 47u
+C46 boot tp19 47u
+R87 boot cp1 220
+* [E] MC1436 single dominant pole, 2 V/us, estimated 1 MHz GBW
+Iq tp16 tp19 4m
+Bgm 0 pole I=.002*tanh(3.141593*v(input,inv))
+Rp pole 0 16meg
+Cp pole 0 1n
+Bdrv drive 0 V=max(v(tp19)+2,min(v(tp16)-2,v(pole)))
+Ro drive tp18 10
+R92 vp bp 4700
+R93 vn bn 4700
+R94 bp tp17 2200
+R95 bn tp20 2200
+C47 bp ep 22u
+C48 en bn 22u
+.model bias D(is=5n n=1.7 rs=.2)
+D15 tp17 da bias
+D16 da tp18 bias
+D17 tp18 db bias
+D18 db tp20 bias
+.model z39 D(bv=3.9 ibv=5m rs=3)
+D19 tp17 za sig
+D20 cp1 za z39
+D21 cp1 zb sig
+D22 tp20 zb z39
+.model clamp D(is=20n n=1.7 rs=.05)
+D23 cp1 vp clamp
+D24 vn cp1 clamp
+* ST DS_tip142 fig.1; [E] intrinsic transistor parameters
+.model nd npn(is=1e-13 bf=80 ikf=.25 vaf=80 tf=50n)
+.model no npn(is=1e-11 bf=55 ikf=5 vaf=80 tf=150n re=.015 rc=.025)
+.model pd pnp(is=1e-13 bf=80 ikf=.25 vaf=80 tf=50n)
+.model po pnp(is=1e-11 bf=55 ikf=5 vaf=80 tf=150n re=.015 rc=.025)
+.subckt tip142 c b e
+Q1 c b x nd
+Q2 c x e no
+R1 b x 5k
+R2 x e 60
+Drev e c clamp
+.ends
+.subckt tip147 c b e
+Q1 c b x pd
+Q2 c x e po
+R1 b x 8k
+R2 x e 100
+Drev c e clamp
+.ends
+X5 vp tp17 ep tip142
+X6 vn tp20 en tip147
+R96 ep cp1 .47
+R97 en cp1 .47
+R98 cp2 0 .22
+RL cp1 cp2 8
+.control
+set wr_singlescale
+tran 5u 320m 0 2u
+linearize v(vp) v(vn) v(plus) v(minus) v(tp16) v(tp19) v(tp17) v(tp20) v(tp18) v(cp1) v(cp2) v(tp6) v(tp7) v(tp8) v(heat)
+wrdata trace.dat v(vp) v(vn) v(plus) v(minus) v(tp16) v(tp19) v(tp17) v(tp20) v(tp18) v(cp1) v(cp2) v(tp6) v(tp7) v(tp8) v(heat)
+quit
+.endc
+.end

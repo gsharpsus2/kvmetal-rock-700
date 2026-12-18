@@ -1,0 +1,21 @@
+* Schematic 050377 A. Reduced small-signal model, loop patched.
+* AC drive TP12 and TP14 separately. Q4 open. R75 at 50%.
+Vdry tp12 0 AC 1
+Vwet tp14 0 AC 0
+C38 tp14 top 15n
+R75a top w 25k
+R75b w 0 25k
+R76 w q 1Meg
+R77 q inv 1Meg
+C39 tp12 dry 33n
+R78 dry inv 220k
+R79 inv tp15 470k
+C40 inv tp15 22p
+E4A tp15 0 0 inv 1e6
+R80 tp15 div 47k
+R81 div 0 47k
+C41 div u7in 2.2u
+R82 u7in 0 47k
+.ac dec 100 10 100k
+.print ac vm(tp15) vp(tp15) vm(u7in)
+.end

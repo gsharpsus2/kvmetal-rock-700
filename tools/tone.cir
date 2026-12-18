@@ -1,0 +1,59 @@
+Schematic 050377 rev A - separate small-signal injections at TP2 and TP8
+Vtest in 0 ac 1
+.subckt tones in clean drive params: B=7500 M=300 T=7500 L=25000 D=25000 V=25000
+R9 in slope 22k
+C5 slope bass 470n
+C6 slope mid 220n
+C7 in top 270p
+R10a top treble {max(1,50000-T)}
+R10b treble bass {max(1,T)}
+R11 bass mid {max(1,B)}
+R12 mid low {max(1,M)}
+R13 low 0 300
+R14 treble plus 22k
+R15 plus 0 180k
+E1 tp4 0 plus minus 1e7
+R16 minus tp4 220k
+C8 minus tp4 100p
+R17 minus leg 7500
+C9 leg ccw 2.2u
+C11 ccw 0 3300p
+R19a ccw 0 {max(1,50000-V)}
+R18 tp4 acout 2200
+C10 acout cw 22u
+R19b cw 0 {max(1,V)}
+R20 cw j 91k
+R21 j sumN 91k
+E4n clean 0 0 sumN 1e7
+R56n sumN clean 470k
+C31n sumN clean 68p
+R42 in a 1k
+C22 a hi 560p
+C23 a body 47n
+C24 body 0 47n
+R43 a split 47k
+R45 split hi 47k
+C25 split other 33n
+R44a body 0 {max(1,50000-D)}
+R44b other 0 {max(1,D)}
+R46 hi inv 1k
+E5 tp9 0 0 inv 1e7
+R47 inv tp9 {2*V}
+C26 inv tp9 470p
+C27 tp9 block 100n
+R48 block d 2200
+C28 d dh 470p
+R49 d ds 22k
+C29 ds dbass 470n
+C30 ds dl 220n
+R50 dh dbass 62k
+R51 dh dt 47k
+R52a dt dw {max(1,50000-L)}
+R52b dw dbass {max(1,L)}
+R53 dbass dl {max(1,B)}
+R54 dl 0 430
+R55 dw sumD 220k
+E4d drive 0 0 sumD 1e7
+R56d sumD drive 470k
+C31d sumD drive 68p
+.ends

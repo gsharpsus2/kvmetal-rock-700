@@ -11,7 +11,7 @@ struct KnobWithLabel {
     juce::Slider slider;
     juce::Label caption;
     juce::Label value;
-    juce::String unit;
+    juce::String unit, minimumLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 
     void attach(juce::Component& parent, juce::AudioProcessorValueTreeState& apvts,
@@ -22,7 +22,7 @@ struct KnobWithLabel {
 
 // "Amp" tab: the front panel, in the same order as the original amp:
 // NORMAL (Volume, Treble, Mid, Bass), TUBE DRIVE (Gain, Treble, Mid, Bass, Volume,
-// Drive Select, channel LED), MASTER (Reverb), then the plugin-only Output trim.
+// Drive Select, channel LED), MASTER (Reverb).
 class AmpPage : public juce::Component, private juce::Timer {
 public:
     explicit AmpPage(juce::AudioProcessorValueTreeState& apvts);
@@ -36,23 +36,54 @@ private:
 
     KnobWithLabel volumeN_, trebleN_, midN_, bassN_;
     KnobWithLabel gain_, trebleD_, midD_, bassD_, volumeD_;
-    KnobWithLabel reverb_, outputDb_;
+    KnobWithLabel reverb_, wetOutput_;
+    juce::ToggleButton sendButton_{"Reverb Send"};
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sendAttach_;
     juce::TextButton driveButton_{"DRIVE SELECT"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> driveAttach_;
     bool lastDriveState_ = false;
 };
 
-// "Cabinet" tab: on/off for the speaker and cabinet model.
-class CabinetPage : public juce::Component {
+// "Cabinet" tab. CAB SIM switches the whole section. The MIC mixer has a row
+// for the built-in speaker and enclosure model and four rows for impulse
+// files loaded by the user. Additional holds the power amp options.
+class CabinetPage : public juce::Component, private juce::Timer {
 public:
-    explicit CabinetPage(juce::AudioProcessorValueTreeState& apvts);
+    explicit CabinetPage(Rock700Processor& processor);
+    ~CabinetPage() override;
     void paint(juce::Graphics&) override;
     void resized() override;
 
+    // The editor uses a file chooser. Tests call this directly.
+    void loadFile(int slot, const juce::File& file);
+
 private:
-    juce::ToggleButton cabinetButton_{"Cabinet simulation ON"};
-    juce::Label info_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cabAttach_;
+    using State=juce::AudioProcessorValueTreeState;
+    struct Row {
+        juce::Label name;
+        juce::TextButton load{"Load"}, clear;
+        juce::Slider level;
+        juce::TextButton mute{"Mute"}, flip;
+        std::unique_ptr<State::SliderAttachment> levelLink;
+        std::unique_ptr<State::ButtonAttachment> muteLink, flipLink;
+    };
+    void timerCallback() override;
+    void choose(int slot);
+
+    Rock700Processor& processor_;
+    State& state_;
+    juce::ToggleButton cabinetButton_{"CAB SIM"};
+    std::unique_ptr<State::ButtonAttachment> cabAttach_;
+    std::array<Row,1+rock700::CabinetIR::slots> rows_;  // row 0 is the model
+    std::unique_ptr<juce::FileChooser> chooser_;
+    juce::File lastFolder_;
+    int shownRevision_=-1;
+
+    juce::ToggleButton additional_{"Additional"};
+    juce::ToggleButton loadButton_{"Speaker load"}, sagButton_{"Power sag"};
+    std::unique_ptr<State::ButtonAttachment> loadAttach_, sagOnAttach_;
+    juce::Slider loadKnob_, sagKnob_;
+    std::unique_ptr<State::SliderAttachment> loadKnobAttach_, sagKnobAttach_;
 };
 
 class Rock700Editor : public juce::AudioProcessorEditor {
