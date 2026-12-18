@@ -6,8 +6,7 @@
 #include "dsp/AmpChannel.h"
 #include "CabinetIR.h"
 
-// VST3 / Standalone processor. Runs two mono rock700::Channel instances (L and R)
-// inside 4x oversampling, which keeps the nonlinear stages from aliasing.
+// Mono amp with a stereo output pair for the mix or separate guitar and spring.
 class Rock700Processor : public juce::AudioProcessor {
 public:
     Rock700Processor();
@@ -68,9 +67,10 @@ private:
     std::array<UserImpulse,rock700::CabinetIR::slots> impulses_;
     juce::CriticalSection impulseLock_;
     std::atomic<int> impulseRevision_{0};
+    juce::SmoothedValue<float> rightMix_;
     juce::AudioBuffer<float> lanes_;
     juce::dsp::Oversampling<float> oversampling_{
-        3, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true};
+        2, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Rock700Processor)
 };

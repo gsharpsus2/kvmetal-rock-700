@@ -12,7 +12,6 @@ inline constexpr const char* volumeD = "volumeD";
 inline constexpr const char* trebleD = "trebleD";
 inline constexpr const char* midD = "midD";
 inline constexpr const char* bassD = "bassD";
-inline constexpr const char* wetOutput = "reverbOutputDb";
 inline constexpr const char* send = "reverbSend";
 inline constexpr const char* reverb = "reverb";
 inline constexpr const char* drive = "drive";

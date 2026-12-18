@@ -55,28 +55,22 @@ tests\test_dsp.exe
   Chunk-i-fied, Austin Blues, Hot Rod).
 - **Amp tab:** Normal (Volume, Treble, Mid, Bass), Tube Drive (Gain, Volume, Treble,
   Mid, Bass), Reverb, Drive Select. Only the two channel volumes set level.
-  Spring OUTPUT (-60 to +12 dB, minimum mutes) scales only the wet return or separate send. Older Output automation is ignored.
 - **Cabinet tab:** CAB SIM on/off, the MIC mixer (built-in speaker and box
-  model plus four impulse slots) and Additional (speaker load and power sag,
-  each with an on/off switch and an amount knob).
+  model plus four impulse slots) and Speaker load and Power sag,
+  each with an on/off switch and an amount slider.
 
 **Init** = every knob at 12 o'clock (value 5), Normal channel selected, reverb at 5.
+CAB SIM, Power Sag (5/10) and Speaker Load (50%) are on. Drive and Reverb Send are off.
 This is also the default state of a new instance.
 
 ## Mono routing
 
-One mono input feeds one mono Amp output. Enable the optional mono Reverb
-Send output in the host and turn on Reverb Send on the Amp page to split
-the spring return before power saturation and cabinet filtering. Reverb
-sets the wet level. At zero it bypasses and clears the tank after a
-12 ms ramp. OUTPUT at -60 dB mutes only the return, so the spring still
-responds to new notes. Both the internal mix and separate wet output
-include +15 dB return calibration after the tank. For an earlier session,
-reduce OUTPUT by 15 dB to match its previous wet level where possible.
-Without the extra bus the spring stays in the main mix.
-The split changes over 12 ms. In REAPER use a four-channel track, map Amp
-to track channels 1 and 2, map Reverb Send only to 3, then send mono 3
-to the receiving track. Keep the parent mix on 1/2.
+The default layout is 2 in / 2 out. The mono amp uses input L only. A mono input bus is also supported. Both outputs are always written. With REVERB SEND off
+(default), both sides carry the same amp and spring mix. With the blue LED
+on, L carries the amp and cabinet without reverb and R carries only the
+spring return before power saturation and cabinet filtering. The transition
+takes 12 ms. A stereo output bus is required. REVERB sets the return
+level in both modes. The tank keeps running at zero.
 
 ## Spec and schematic values
 
@@ -148,7 +142,7 @@ can sound different on both channels, including at centre settings.
 
 The common spring return precedes the power amp. SpringReverb.h uses
 U6A and U6B filters, an RL approximation of both transducers and three
-dispersive round-trip delay paths. The effective decay estimate is 2.16 s.
+weakly coupled dispersive paths. Effective decay is about 2.0 s.
 No recorded tank IR is required. See [calculation and review of Danyuk's
 paper](SPRING_AND_TRIODE.md) for assumptions, time constants and tests.
 
@@ -181,23 +175,22 @@ Normal branch even in Drive, as required for the note 7 measurement.
 
 TP12 follows TP10 directly. U4A uses C39 in the dry path, R76 and R77
 in series after the loaded R75 wiper, and R79/C40 for both returns.
-Existing presets can sound about 6 dB drier. Reverb zero retains the
-plugin bypass behavior. Both loads use the same U7 feedback model.
+Existing presets can sound about 6 dB drier. Both loads use the same U7 feedback model.
 TP21 is CP1 to ground. The speaker receives CP1 minus CP2, approximately
 4.21 V RMS in the service test. R98 carries the return current.
 
 ## Power Sag
 
-Cabinet > Additional > **Power sag** switches the dynamic supply on (default)
+Cabinet > **Power sag** switches the dynamic supply on (default)
 or off. Off holds the rails at the calibrated loaded value, as with a very
 stiff supply. Switching fades over 12 ms and the supply keeps running in the
 background, so turning it back on does not jump.
 
-The amount knob (0 to 10) sets the equivalent transformer resistance per half
-winding, 0.5 + 0.1 x amount ohm: 0 is 0.5 ohm, 10 is 1.5 ohm. The default
-2.8 is the calibrated 0.78 ohm. Higher values let the rails droop more on loud
-hits. Older projects keep their saved resistance on the new knob. Both
-controls are automatable and preserved across amp presets.
+The amount slider (0 to 10) sets the equivalent transformer resistance per half
+winding, 0.5 + 0.1 x amount ohm: 0 is 0.5 ohm, 10 is 1.5 ohm. The default is 5.
+Setting 2.8 gives the calibrated 0.78 ohm. Higher values let the rails droop more on loud
+hits. Older projects keep their saved resistance on the slider. Both
+controls are automatable and preserved across amp presets except Init.
 
 The reduced 50 Hz supply charges C51 and C52 (2200 uF each) through a
 rectifier and assumed 1.8 mH leakage per half winding. It uses the actual
@@ -213,18 +206,20 @@ Power was 60.14 vs 62.67 W. The transistor and clipping models differ.
 
 ## Electrical speaker load
 
-Cabinet > Additional > **Speaker load** changes what the power amp
-drives. Off (default) is the calibrated 8 ohm resistor. On is an electrical
+Cabinet > **Speaker load** changes what the power amp
+drives. Off is the calibrated 8 ohm resistor. On (default) is an electrical
 model of the KVMetal 12-75 speaker, whose impedance rises at its resonance and in
 the treble. The amp then gives more bass thump and more top end, as a real
 combo does. It works with the built-in model, loaded impulses and CAB SIM off.
-Amp presets preserve the setting. Both paths run continuously and crossfade
+Amp presets except Init preserve the setting. Both paths run continuously and crossfade
 in 20 ms.
 
-The amount knob (0 to 100%, default 100%) blends the two complete power amp
+The amount slider (0 to 100%, default 50%) blends the two complete power amp
 outputs, the one into 8 ohm and the one into the speaker. 0% equals the
-resistor exactly, 50% is the exact midpoint. Nothing in the circuit model
-changes, and both outputs come from the same amp, so they stay in phase.
+resistor exactly, 50% is the exact midpoint. The speaker branch runs
+at 8 times the host rate with linear interpolation and a three-tap low-pass
+filter before returning to the 4x signal path. This adds half a 4x sample
+of delay to the speaker branch.
 The effect is strong because U7 has current feedback through R98: its output
 voltage follows the speaker impedance. Impulses captured through a real amp
 and speaker already contain this effect, so with them start around 0 to 30%.

@@ -36,17 +36,19 @@ private:
 
     KnobWithLabel volumeN_, trebleN_, midN_, bassN_;
     KnobWithLabel gain_, trebleD_, midD_, bassD_, volumeD_;
-    KnobWithLabel reverb_, wetOutput_;
-    juce::ToggleButton sendButton_{"Reverb Send"};
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sendAttach_;
-    juce::TextButton driveButton_{"DRIVE SELECT"};
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> driveAttach_;
-    bool lastDriveState_ = false;
+    KnobWithLabel reverb_;
+    struct PanelSwitch : juce::TextButton {
+        explicit PanelSwitch(bool blueLed) : blue(blueLed) {}
+        const bool blue;
+        void paintButton(juce::Graphics&,bool,bool) override;
+    } driveButton_{false}, sendButton_{true};
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> driveAttach_, sendAttach_;
+
 };
 
 // "Cabinet" tab. CAB SIM switches the whole section. The MIC mixer has a row
 // for the built-in speaker and enclosure model and four rows for impulse
-// files loaded by the user. Additional holds the power amp options.
+// files loaded by the user.
 class CabinetPage : public juce::Component, private juce::Timer {
 public:
     explicit CabinetPage(Rock700Processor& processor);
@@ -79,7 +81,6 @@ private:
     juce::File lastFolder_;
     int shownRevision_=-1;
 
-    juce::ToggleButton additional_{"Additional"};
     juce::ToggleButton loadButton_{"Speaker load"}, sagButton_{"Power sag"};
     std::unique_ptr<State::ButtonAttachment> loadAttach_, sagOnAttach_;
     juce::Slider loadKnob_, sagKnob_;
@@ -102,6 +103,15 @@ private:
     juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
     AmpPage amp_;
     CabinetPage cab_;
+    juce::TextButton helpButton_{"?"};
+    struct Manual : juce::Component {
+        Manual();
+        void paint(juce::Graphics&) override;
+        void resized() override;
+        bool keyPressed(const juce::KeyPress&) override;
+        void mouseDown(const juce::MouseEvent&) override;
+        juce::TextButton close{"X"};
+    } manual_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Rock700Editor)
 };

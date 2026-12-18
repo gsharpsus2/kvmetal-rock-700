@@ -29,11 +29,11 @@ struct Settings {
     // Shared
     double normalMakeup=1.; // unity for electrical tests
     double normalSensitivity=.02; // digital DI calibration, 1 for service voltage tests
-    double reverbOutput = 1.;
+    double returnCalibration = 1.; // unity for electrical tests
     double reverb = 5.0;      // REVERB level (default 5 = "Init", all knobs at 12 o'clock)
     bool separateReverb = false;
     bool powerSagOn = true;   // off: stiff supply at the calibrated rail
-    double powerSag=.78;      // ohms per half winding, 0.5 to 1.5
+    double powerSag=1.5;      // ohms per half winding, 0.5 to 1.5
     bool reactiveLoad = false; // independent of microphone and acoustic bypass
     double loadAmount = 1.;   // 0 = 8 ohm resistor, 1 = full speaker load
     bool cabinet = true;      // cabinet simulation on/off
@@ -114,7 +114,7 @@ public:
         const double ac = 2*fs*70500*2.2e-6;
         powerIn_.setCoeffs(design::normalise(ac,-ac,0,1+ac,1-ac,0));
         power_.prepare(fs);
-        loaded_.prepare(fs);
+        loaded_.prepare(2*fs);
         cab_.prepare(fs);
         reverb_.prepare(fs);
         fadeSamples_=std::max(1,static_cast<int>(.012*fs));
@@ -126,7 +126,6 @@ public:
         input_.reset();
         u4b_.reset();
         feedbackState_=0;
-        wetOutput_.finish();
         normalMakeup_.finish();
         sag_.finish();
         sagMix_.finish();
@@ -139,6 +138,7 @@ public:
         dryIn_.reset(); dryFb_.reset(); wetFb_.reset(); powerIn_.reset();
         power_.reset();
         loaded_.reset();
+        previousInput_ = previousLoaded_ = 0;
         loadMix_ = -1;
         started_=false;
         driveMix_.finish();
@@ -146,7 +146,6 @@ public:
         sendMix_.finish();
         cab_.reset();
         reverb_.reset();
-        springActive_=false;
     }
 
     void setSettings(const Settings& s) {
@@ -185,19 +184,9 @@ public:
         tp10=makeup*u4b_.process((u+feedbackState_)/makeup); // C31 follows the limited output
         feedbackState_=u+feedbackPole_*tp10;
         // Patched effects loop: TP12 and TP10 have equal nominal levels.
-        // Reverb zero stops excitation and clears the tank after the fade.
-        // Output mute leaves the spring running so the tail can be recalled.
-        const double amount=reverbLin_.next();
-        const double output=wetOutput_.next();
-        double spring=0;
-        if (amount>0) {
-            springActive_=true;
-            spring=output*reverb_.process(tp10, amount);
-        } else if (springActive_) {
-            reverb_.reset();
-            springActive_=false;
-        }
-        spring = wetFb_.process(config::kWet*spring);
+        // R75 and the output trim both follow the continuously excited tank.
+        const double wet = reverb_.process(tp10,reverbLin_.next());
+        const double spring = wetFb_.process(config::kWet*s_.returnCalibration*wet);
         const double split = sendMix_.next();
         // Wet return before power saturation and speaker, at nominal output scale.
         if (send) *send = split * spring * config::kPowerGain / config::kSpeakerFullScale;
@@ -212,7 +201,16 @@ public:
         loadMix_ += std::clamp(target-loadMix_,-step,step);
         const double sag=sag_.next(), sagMix=sagMix_.next();
         const double flat = power_.process(powerInput, config::kPowerGain, config::kPowerRail,sag,sagMix);
-        const double loaded = loaded_.process(powerInput, config::kPowerGain, config::kPowerRail,sag,sagMix);
+        // Two substeps for the nonlinear speaker feedback loop. Low-pass
+        // with [1,2,1]/4 before decimation, centred half a step behind flat.
+        const auto substep = [&](double x) {
+            return loaded_.process(x, config::kPowerGain, config::kPowerRail,sag,sagMix);
+        };
+        const double mid = substep(.5*(previousInput_+powerInput));
+        const double end = substep(powerInput);
+        const double loaded = .25*(previousLoaded_+2*mid+end);
+        previousInput_ = powerInput;
+        previousLoaded_ = end;
         const double speaker = flat + loadMix_*(loaded-flat);
         const double cp2 = power_.cp2() + loadMix_*(loaded_.cp2()-power_.cp2());
         const double tp18 = power_.driverVoltage() + loadMix_*(loaded_.driverVoltage()-power_.driverVoltage());
@@ -227,7 +225,6 @@ private:
         sag_.set(std::clamp(s_.powerSag,.50,1.50),samples);
         sagMix_.set(s_.powerSagOn ? 1. : 0.,samples);
         normalMakeup_.set(s_.normalMakeup,samples);
-        wetOutput_.set(s_.reverbOutput,samples);
         sendMix_.set(s_.separateReverb ? 1. : 0., samples);
         driveMix_.set(s_.drive ? 1. : 0.,samples);
         coupling_.setControls(s_.bassN, s_.midN, s_.trebleN,samples);
@@ -240,9 +237,9 @@ private:
     double fs_ = 48000.0;
     Settings s_{};
     double feedbackGain_=1, feedbackPole_=0, feedbackState_=0;
-    Ramp sag_, sagMix_, normalMakeup_, wetOutput_, sendMix_, reverbLin_, driveMix_;
+    Ramp sag_, sagMix_, normalMakeup_, sendMix_, reverbLin_, driveMix_;
     int fadeSamples_=0;
-    bool started_=false, springActive_=false;
+    bool started_=false;
 
     InputStage input_;
     TL072Output u4b_;
@@ -254,6 +251,7 @@ private:
     DriveTone toneD_;
     PowerStage power_;
     LoadedPowerStage loaded_;
+    double previousInput_=0, previousLoaded_=0;
     double loadMix_ = -1;
     Cabinet cab_;
     SpringReverb reverb_;

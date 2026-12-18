@@ -1,50 +1,35 @@
-#include "PluginEditor.h"
+﻿#include "PluginEditor.h"
 
 #include "ParameterIDs.h"
 #include "dsp/Presets.h"
 
 namespace {
-// Geometry of the front panel inside the Amp tab (pixels). Knobs sit on a 66 px grid.
-constexpr int kCell = 66;
-constexpr int kKnobCY = 118;  // knob centre line
-
-const juce::Rectangle<int> kStrip{12, 12, 976, 198};   // silver front panel
-const juce::Rectangle<int> kBoxNormal{74, 58, 272, 132};
-const juce::Rectangle<int> kBoxDrive{358, 58, 454, 132};
-const juce::Rectangle<int> kBoxMaster{824, 58, 156, 132};
-const juce::Rectangle<int> kDriveButton{704, 104, 100, 28};
-const juce::Point<int> kLedCentre{754, 80};
-const juce::Point<int> kInputJack{48, 118};
-
+constexpr int kCell=76, kKnobCY=111;
+const juce::Rectangle<int> kStrip{10,22,980,191};
+const juce::Rectangle<int> kBoxNormal{28,37,322,161};
+const juce::Rectangle<int> kBoxDrive{366,37,438,161};
+const juce::Rectangle<int> kBoxMaster{820,37,154,161};
 const juce::Colour kBg = juce::Colour::fromRGB(28, 26, 24);
 const juce::Colour kTabBg = juce::Colour::fromRGB(40, 36, 32);
 const juce::Colour kAccent = juce::Colour::fromRGB(190, 170, 130);
 const juce::Colour kInk = juce::Colour::fromRGB(40, 36, 32);
 const juce::Colour kCream = juce::Colour::fromRGB(230, 220, 200);
 
-// Box outline with its title above the top edge. Dashed for the plugin-only section.
-void drawSection(juce::Graphics& g, juce::Rectangle<int> box, const juce::String& title, bool dashed) {
-    const auto r = box.toFloat();
-    g.setColour(juce::Colour::fromRGB(70, 66, 62));
-    if (dashed) {
-        const float dash[] = {4.0f, 3.0f};
-        g.drawDashedLine(juce::Line<float>(r.getX(), r.getY(), r.getRight(), r.getY()), dash, 2, 1.2f);
-        g.drawDashedLine(juce::Line<float>(r.getRight(), r.getY(), r.getRight(), r.getBottom()), dash, 2, 1.2f);
-        g.drawDashedLine(juce::Line<float>(r.getRight(), r.getBottom(), r.getX(), r.getBottom()), dash, 2, 1.2f);
-        g.drawDashedLine(juce::Line<float>(r.getX(), r.getBottom(), r.getX(), r.getY()), dash, 2, 1.2f);
-    } else {
-        g.drawRoundedRectangle(r, 6.0f, 1.5f);
-    }
-    g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+void drawSection(juce::Graphics& g, juce::Rectangle<int> box, const juce::String& title) {
+    juce::Graphics::ScopedSaveState save(g);
     g.setColour(kInk);
-    g.drawText(title, box.getX(), box.getY() - 18, box.getWidth() + 40, 16,
-               juce::Justification::left, false);
+    g.drawRect(box);
+    g.addTransform(juce::AffineTransform::rotation(-juce::MathConstants<float>::halfPi)
+                   .translated(float(box.getX()),float(box.getCentreY())));
+    g.setFont(juce::Font(juce::FontOptions(17.f,juce::Font::bold)).withHorizontalScale(.76f));
+    const int w=title=="TUBE DRIVE" ? 96 : 74;
+    g.setColour(juce::Colour(0xfff6f6f4));
+    g.fillRect(-w/2,-9,w,18);
+    g.setColour(kInk);
+    g.drawText(title,-w/2,-11,w,22,juce::Justification::centred);
 }
 
-// Centre x of the i-th knob in a section (first cell starts 4 px inside the box).
-int cellCentreX(juce::Rectangle<int> box, int i) {
-    return box.getX() + 4 + i * kCell + kCell / 2;
-}
+int cellCentreX(juce::Rectangle<int> box,int i) { return box.getX()+52+i*kCell; }
 }  // namespace
 
 // ---------- KnobWithLabel ----------
@@ -57,23 +42,24 @@ void KnobWithLabel::attach(juce::Component& parent, juce::AudioProcessorValueTre
 
     caption.setText(text, juce::dontSendNotification);
     caption.setJustificationType(juce::Justification::centred);
-    caption.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+    caption.setFont(juce::Font(juce::FontOptions(16.f,juce::Font::bold)).withHorizontalScale(.78f));
     caption.setColour(juce::Label::textColourId, kInk);
     parent.addAndMakeVisible(caption);
 
     value.setJustificationType(juce::Justification::centred);
-    value.setFont(juce::FontOptions(10.0f));
+    value.setFont(juce::FontOptions(12.f));
     value.setColour(juce::Label::textColourId, kInk);
     parent.addAndMakeVisible(value);
 
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         apvts, paramId, slider);
+    refreshValue();
 }
 
 void KnobWithLabel::place(int centreX, int centreY) {
     slider.setBounds(centreX - kCell / 2, centreY - kCell / 2, kCell, kCell);
-    caption.setBounds(centreX - kCell / 2, centreY + 34, kCell, 14);
-    value.setBounds(centreX - kCell / 2, centreY + 48, kCell, 14);
+    caption.setBounds(centreX - kCell / 2, centreY + 40, kCell, 20);
+    value.setBounds(centreX - kCell / 2, centreY + 60, kCell, 16);
 }
 
 void KnobWithLabel::refreshValue() {
@@ -97,23 +83,18 @@ AmpPage::AmpPage(juce::AudioProcessorValueTreeState& apvts) {
     bassD_.attach(*this, apvts, ids::bassD, "BASS");
     volumeD_.attach(*this, apvts, ids::volumeD, "VOLUME");
 
+    sendButton_.setClickingTogglesState(true);
+    sendButton_.setButtonText("Reverb Send");
+    sendButton_.setTitle("Reverb Send");
     addAndMakeVisible(sendButton_);
     sendAttach_=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         apvts,ids::send,sendButton_);
-    sendButton_.setTooltip("Enable the mono Reverb Send bus in your DAW to separate the wet return.");
-    wetOutput_.attach(*this, apvts, ids::wetOutput, "OUTPUT");
-    wetOutput_.unit=" dB";
-    wetOutput_.minimumLabel="MUTE";
-    wetOutput_.slider.setTooltip("At -60 dB the return is silent and the spring keeps ringing.");
-    reverb_.minimumLabel="BYPASS";
+    reverb_.minimumLabel="MUTE";
     reverb_.attach(*this, apvts, ids::reverb, "REVERB");
-    reverb_.slider.setTooltip("Zero bypasses and clears the spring.");
 
     driveButton_.setClickingTogglesState(true);
-    driveButton_.setColour(juce::TextButton::buttonColourId, juce::Colour::fromRGB(52, 48, 44));
-    driveButton_.setColour(juce::TextButton::buttonOnColourId, kAccent);
-    driveButton_.setColour(juce::TextButton::textColourOffId, kCream);
-    driveButton_.setColour(juce::TextButton::textColourOnId, juce::Colours::black);
+    driveButton_.setTitle("Drive Select");
+    driveButton_.setButtonText("Drive Select");
     addAndMakeVisible(driveButton_);
     driveAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         apvts, ids::drive, driveButton_);
@@ -125,50 +106,43 @@ AmpPage::~AmpPage() {
     stopTimer();
 }
 
+void AmpPage::PanelSwitch::paintButton(juce::Graphics& g,bool hover,bool down) {
+    const bool on=getToggleState();
+    const float x=getWidth()*.5f;
+    auto led=juce::Rectangle<float>(14,14).withCentre({x,20.f});
+    if (on) {
+        g.setGradientFill(juce::ColourGradient(juce::Colour(blue?0xff008aff:0xffff1717),x,20,juce::Colour(blue?0x000066ff:0x00ff0000),x+20,20,true));
+        g.fillEllipse(led.expanded(13));
+    }
+    g.setColour(juce::Colour(0xff211b1b));
+    g.fillEllipse(led.expanded(2));
+    g.setGradientFill(juce::ColourGradient(juce::Colour(blue ? (on?0xffb9faff:0xff335475) : (on?0xffffa99a:0xff753431)),x-2,17,
+                       juce::Colour(blue ? (on?0xff006eff:0xff08172a) : (on?0xffed0000:0xff280908)),x+4,24,true));
+    g.fillEllipse(led);
+    auto frame=juce::Rectangle<float>(23,23).withCentre({x,57.f});
+    g.setColour(hover || hasKeyboardFocus(false) ? juce::Colour(0xff97532b) : juce::Colours::black);
+    g.fillRect(frame);
+    const auto face=frame.reduced(down?4.f:on?3.f:2.f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(on?0xff484848:0xffababab),x,46,
+                       juce::Colour(on?0xff797979:0xff424242),x,67,false));
+    g.fillRect(face);
+    g.setColour(kInk);
+    g.setFont(juce::Font(juce::FontOptions(11.f,juce::Font::bold)).withHorizontalScale(.8f));
+    g.drawFittedText(blue?"REVERB SEND":"DRIVE SELECT",0,72,getWidth(),16,juce::Justification::centred,1);
+}
+
 void AmpPage::paint(juce::Graphics& g) {
     g.fillAll(kBg);
-
-    // Front panel: light metal strip.
-    const auto strip = kStrip.toFloat();
-    juce::ColourGradient metal(juce::Colour::fromRGB(226, 226, 222), strip.getX(), strip.getY(),
-                               juce::Colour::fromRGB(162, 162, 158), strip.getX(), strip.getBottom(),
-                               false);
+    juce::ColourGradient metal(juce::Colour(0xff737373),0,22,juce::Colour(0xff696969),0,213,false);
+    metal.addColour(.10,juce::Colour(0xffcececc));
+    metal.addColour(.31,juce::Colour(0xfff6f6f4));
+    metal.addColour(.69,juce::Colour(0xfff6f6f4));
+    metal.addColour(.89,juce::Colour(0xffcdcdcc));
     g.setGradientFill(metal);
-    g.fillRoundedRectangle(strip, 8.0f);
-    g.setColour(juce::Colours::black);
-    g.drawRoundedRectangle(strip, 8.0f, 2.0f);
-
-    // Input jack (cosmetic: the real panel has one, the plugin takes audio from the host).
-    g.setColour(juce::Colour::fromRGB(60, 58, 56));
-    g.fillEllipse(kInputJack.x - 13.0f, kInputJack.y - 13.0f, 26.0f, 26.0f);
-    g.setColour(juce::Colours::black);
-    g.fillEllipse(kInputJack.x - 7.0f, kInputJack.y - 7.0f, 14.0f, 14.0f);
-    g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    g.setColour(kInk);
-    g.drawText("INPUT", kInputJack.x - 30, kKnobCY + 34, 60, 14, juce::Justification::centred, false);
-
-    drawSection(g, kBoxNormal, "NORMAL", false);
-    drawSection(g, kBoxDrive, "TUBE DRIVE", false);
-    drawSection(g, kBoxMaster, "SPRING REVERB", false);
-
-    // Channel LED: lit while the Tube Drive channel is selected.
-    const bool on = driveButton_.getToggleState();
-    const auto led = juce::Rectangle<float>(10.0f, 10.0f).withCentre(kLedCentre.toFloat());
-    if (on) {
-        g.setColour(juce::Colour::fromRGB(255, 120, 60).withAlpha(0.35f));
-        g.fillEllipse(led.expanded(4.0f));
-    }
-    g.setColour(on ? juce::Colour::fromRGB(255, 110, 50) : juce::Colour::fromRGB(90, 60, 50));
-    g.fillEllipse(led);
-    g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
-    g.setColour(kInk);
-    g.drawText("ACTIVE", kLedCentre.x - 25, kLedCentre.y + 7, 50, 12, juce::Justification::centred, false);
-
-    g.setFont(juce::FontOptions(11.0f));
-    g.setColour(kCream);
-    g.drawText("Mono amp  /  Enable output 2 in your DAW for a wet-only Reverb Send.  "
-               "OUTPUT sets only the wet level.",
-               16, 216, 800, 16, juce::Justification::left, false);
+    g.fillRect(kStrip);
+    drawSection(g,kBoxNormal,"NORMAL");
+    drawSection(g,kBoxDrive,"TUBE DRIVE");
+    drawSection(g,kBoxMaster,"MASTER");
 }
 
 void AmpPage::resized() {
@@ -181,25 +155,18 @@ void AmpPage::resized() {
     trebleD_.place(cellCentreX(kBoxDrive, 1), kKnobCY);
     midD_.place(cellCentreX(kBoxDrive, 2), kKnobCY);
     bassD_.place(cellCentreX(kBoxDrive, 3), kKnobCY);
-    volumeD_.place(cellCentreX(kBoxDrive, 4), kKnobCY);
+    volumeD_.place(761, kKnobCY);
 
-    sendButton_.setBounds(832,212,155,26);
-    reverb_.place(kBoxMaster.getCentreX()-36, kKnobCY);
-    wetOutput_.place(kBoxMaster.getCentreX()+36,kKnobCY);
+    sendButton_.setBounds(910,75,62,92);
+    reverb_.place(870, kKnobCY);
 
-    driveButton_.setBounds(kDriveButton);
+    driveButton_.setBounds(674,75,50,92);
 }
 
 void AmpPage::timerCallback() {
     for (auto* k : {&volumeN_, &trebleN_, &midN_, &bassN_, &gain_, &trebleD_, &midD_, &bassD_,
-                    &volumeD_, &reverb_, &wetOutput_})
+                    &volumeD_, &reverb_})
         k->refreshValue();
-
-    const bool on = driveButton_.getToggleState();
-    if (on != lastDriveState_) {
-        lastDriveState_ = on;
-        repaint();  // moves the channel LED
-    }
 }
 
 // ---------- CabinetPage ----------
@@ -211,7 +178,6 @@ constexpr int kRowTop=44, kRowStep=38;
 CabinetPage::CabinetPage(Rock700Processor& processor)
     : processor_(processor), state_(processor.apvts) {
     cabAttach_=std::make_unique<State::ButtonAttachment>(state_,ids::cabinet,cabinetButton_);
-    cabinetButton_.setTooltip("Speaker and box model plus loaded impulses. Off sends the bare amp signal.");
     addAndMakeVisible(cabinetButton_);
 
     for (int i=0;i<int(rows_.size());++i) {
@@ -221,10 +187,8 @@ CabinetPage::CabinetPage(Rock700Processor& processor)
         row.name.setMinimumHorizontalScale(.7f);
         addAndMakeVisible(row.name);
         if (!model) {
-            row.load.setTooltip("Load a WAV, AIFF or FLAC impulse response (first channel, up to 1 s).");
             row.load.onClick=[this,i] { choose(i-1); };
             row.clear.setButtonText(juce::String::charToString(0x00d7));
-            row.clear.setTooltip("Remove this impulse");
             row.clear.setTitle("Remove impulse "+juce::String(i));
             row.clear.onClick=[this,i] { processor_.clearImpulse(i-1); timerCallback(); };
             addAndMakeVisible(row.load);
@@ -235,7 +199,6 @@ CabinetPage::CabinetPage(Rock700Processor& processor)
         row.level.setTextValueSuffix(" dB");
         row.level.setColour(juce::Slider::trackColourId,kAccent);
         row.flip.setButtonText(juce::String::charToString(0x00d8));
-        row.flip.setTooltip("Invert polarity");
         row.flip.setTitle((model ? juce::String("Model") : "IR "+juce::String(i))+" invert polarity");
         row.mute.setClickingTogglesState(true);
         row.flip.setClickingTogglesState(true);
@@ -254,37 +217,20 @@ CabinetPage::CabinetPage(Rock700Processor& processor)
     rows_[0].name.setText("Speaker + box (model)",juce::dontSendNotification);
 
     loadAttach_=std::make_unique<State::ButtonAttachment>(state_,ids::reactiveLoad,loadButton_);
-    loadButton_.setTooltip("The power amp drives a speaker instead of a plain 8 ohm resistor: "
-                           "more bass thump and more top end, as in a real combo.");
     sagOnAttach_=std::make_unique<State::ButtonAttachment>(state_,ids::sagOn,sagButton_);
-    sagButton_.setTooltip("The power supply droops on loud hits, softening the attack. "
-                          "Off keeps the supply stiff.");
     for (auto* knob : {&loadKnob_,&sagKnob_}) {
-        knob->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        knob->setTextBoxStyle(juce::Slider::TextBoxBelow,false,64,18);
-        addChildComponent(*knob);
+        knob->setSliderStyle(juce::Slider::LinearHorizontal);
+        knob->setColour(juce::Slider::trackColourId,kAccent);
+        knob->setTextBoxStyle(juce::Slider::TextBoxRight,false,64,25);
+        addAndMakeVisible(*knob);
     }
     loadKnob_.setName("Speaker load amount");
     loadKnob_.setTextValueSuffix(" %");
-    loadKnob_.setTooltip("How much of the speaker's effect reaches the amp. 0% is the 8 ohm resistor.");
     sagKnob_.setName("Sag amount");
-    sagKnob_.setTooltip("How weak the power transformer is. 2.8 is the calibrated value.");
     loadKnobAttach_=std::make_unique<State::SliderAttachment>(state_,ids::loadAmount,loadKnob_);
     sagKnobAttach_=std::make_unique<State::SliderAttachment>(state_,ids::sagAmount,sagKnob_);
-    addChildComponent(loadButton_);
-    addChildComponent(sagButton_);
-    addAndMakeVisible(additional_);
-    additional_.onClick=[this] {
-        const bool show=additional_.getToggleState();
-        for (juce::Component* c : {static_cast<juce::Component*>(&loadButton_),
-                                   static_cast<juce::Component*>(&sagButton_),
-                                   static_cast<juce::Component*>(&loadKnob_),
-                                   static_cast<juce::Component*>(&sagKnob_)})
-            c->setVisible(show);
-    };
-    additional_.setToggleState(loadButton_.getToggleState() || !sagButton_.getToggleState(),
-                               juce::dontSendNotification);
-    additional_.onClick();
+    addAndMakeVisible(loadButton_);
+    addAndMakeVisible(sagButton_);
 
     timerCallback();
     startTimerHz(10);
@@ -324,7 +270,6 @@ void CabinetPage::timerCallback() {
         const auto name=processor_.impulseName(slot);
         const bool loaded=name.isNotEmpty();
         row.name.setText(loaded ? name : "Empty",juce::dontSendNotification);
-        row.name.setTooltip(name);
         row.name.setColour(juce::Label::textColourId,loaded ? kCream : kCream.withAlpha(.45f));
         row.clear.setEnabled(loaded);
         row.level.setEnabled(loaded);
@@ -345,10 +290,7 @@ void CabinetPage::paint(juce::Graphics& g) {
         g.setColour(kAccent);
         g.drawText(i==0 ? juce::String("M") : juce::String(i),18,y,28,28,juce::Justification::centred);
     }
-    g.setColour(kCream);
-    g.setFont(juce::FontOptions(13.f));
-    g.drawFittedText("Rows add together. Leave headroom when blending.",744,196,236,40,
-                     juce::Justification::centredLeft,3);
+
 }
 
 void CabinetPage::resized() {
@@ -363,11 +305,10 @@ void CabinetPage::resized() {
         row.mute.setBounds(594,y,58,28);
         row.flip.setBounds(660,y,43,28);
     }
-    additional_.setBounds(737,7,230,27);
-    loadButton_.setBounds(737,56,160,28);
-    loadKnob_.setBounds(912,40,72,74);
-    sagButton_.setBounds(737,132,160,28);
-    sagKnob_.setBounds(912,116,72,74);
+    loadButton_.setBounds(737,24,230,28);
+    loadKnob_.setBounds(737,54,247,28);
+    sagButton_.setBounds(737,114,230,28);
+    sagKnob_.setBounds(737,144,247,28);
 }
 
 // ---------- Rock700Editor ----------
@@ -384,10 +325,17 @@ Rock700Editor::Rock700Editor(Rock700Processor& p)
     const auto& list = rock700::presets();
     for (size_t i = 0; i < list.size(); ++i)
         presetBox_.addItem(list[i].name, static_cast<int>(i) + 1);
-    presetBox_.setTextWhenNothingSelected("Choose a preset...");
+    bool initial=true;
+    for (auto* param : p.getParameters())
+        if (std::abs(param->getValue()-param->getDefaultValue())>1.e-5f) initial=false;
+    presetBox_.setTextWhenNothingSelected(initial ? "Init" : "Choose a preset...");
     presetBox_.onChange = [this] {
         const int id = presetBox_.getSelectedId();
-        if (id > 0) processor_.applyPreset(id - 1);
+        if (id<=0) return;
+        processor_.applyPreset(id-1);
+        // Allow reapplying the same preset after manual edits.
+        presetBox_.setTextWhenNothingSelected(presetBox_.getItemText(id-1));
+        presetBox_.setSelectedId(0,juce::dontSendNotification);
     };
     addAndMakeVisible(presetBox_);
 
@@ -396,6 +344,13 @@ Rock700Editor::Rock700Editor(Rock700Processor& p)
     tabs_.addTab("Cabinet", kTabBg, &cab_, false);
     addAndMakeVisible(tabs_);
 
+    helpButton_.setTitle("Quick guide");
+    addAndMakeVisible(helpButton_);
+    addChildComponent(manual_);
+    helpButton_.onClick=[this] {
+        manual_.setVisible(true);
+        if (isShowing()) manual_.close.grabKeyboardFocus();
+    };
     setSize(1000, 312);  // 44 px header + 28 px tab bar + 240 px page
 }
 
@@ -414,5 +369,45 @@ void Rock700Editor::paint(juce::Graphics& g) {
 void Rock700Editor::resized() {
     presetLabel_.setBounds(16, 10, 60, 26);
     presetBox_.setBounds(80, 10, 200, 26);
+    helpButton_.setBounds(946,8,38,28);
+    manual_.setBounds(getLocalBounds());
     tabs_.setBounds(0, 44, getWidth(), getHeight() - 44);
+}
+
+Rock700Editor::Manual::Manual() {
+    close.setTitle("Close");
+    close.onClick=[this] { setVisible(false); };
+    addAndMakeVisible(close);
+}
+void Rock700Editor::Manual::resized() { close.setBounds(869,34,30,26); }
+bool Rock700Editor::Manual::keyPressed(const juce::KeyPress& key) {
+    if (key!=juce::KeyPress::escapeKey) return false;
+    setVisible(false);
+    return true;
+}
+void Rock700Editor::Manual::mouseDown(const juce::MouseEvent& e) {
+    if (!getLocalBounds().reduced(80,18).contains(e.getPosition())) setVisible(false);
+}
+void Rock700Editor::Manual::paint(juce::Graphics& g) {
+    g.fillAll(juce::Colour(0xaa000000));
+    auto panel=getLocalBounds().reduced(80,18).toFloat();
+    g.setColour(kBg);
+    g.fillRoundedRectangle(panel,8);
+    g.setColour(kAccent);
+    g.drawRoundedRectangle(panel,8,1);
+    g.setFont(juce::FontOptions(19.f,juce::Font::bold));
+    g.drawText(juce::String::fromUTF8(u8"ROCK 700   /   Краткое руководство"),108,32,700,30,juce::Justification::left);
+    auto row=[&](int y,const char* title,const char* body) {
+        g.setColour(kAccent);
+        g.setFont(juce::FontOptions(14.f,juce::Font::bold));
+        g.drawText(title,108,y,139,20,juce::Justification::left);
+        g.setColour(kCream);
+        g.setFont(juce::FontOptions(15.f));
+        g.drawFittedText(juce::String::fromUTF8(body),254,y,640,40,juce::Justification::topLeft,2);
+    };
+    row(77,"DRIVE SELECT",u8"Красный индикатор означает перегруз. Нажмите квадратную кнопку для чистого звука.\nGain задаёт перегруз, Volume регулирует громкость выбранного канала.");
+    row(119,"REVERB",u8"Ручка регулирует возврат пружин. При выключенном Send оба канала звучат одинаково.\nСиний Reverb Send разделяет стереовыход. Слева гитара, справа только реверб.");
+    row(161,"CAB SIM",u8"Строка M включает модель кабинета. В строки 1–4 загрузите импульсы через Load.\nУровни суммируются. Mute отключает строку, Ø меняет полярность.");
+    row(203,"SPEAKER LOAD",u8"Моделирует нагрузку динамика даже при выключенном CAB SIM. На 0% работает\nрезистор 8 Ом, на 100% слышен полный эффект динамика.");
+    row(245,"POWER SAG",u8"Имитирует просадку питания при громкой игре. Чем выше значение, тем мягче атака.\nДля более жёсткой атаки снимите галочку.");
 }

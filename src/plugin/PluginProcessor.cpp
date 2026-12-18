@@ -8,9 +8,8 @@
 
 Rock700Processor::Rock700Processor()
     : AudioProcessor(BusesProperties()
-                         .withInput("Input", juce::AudioChannelSet::mono(), true)
-                         .withOutput("Amp", juce::AudioChannelSet::mono(), true)
-                         .withOutput("Reverb Send", juce::AudioChannelSet::mono(), false)),
+                         .withInput("Input", juce::AudioChannelSet::stereo(), true)
+                         .withOutput("Amp", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "PARAMETERS", createParameterLayout()) {}
 
 juce::AudioProcessorValueTreeState::ParameterLayout Rock700Processor::createParameterLayout() {
@@ -45,12 +44,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout Rock700Processor::createPara
         ParameterID{ids::cabinet, 1}, "Cab Sim", true));
 
     params.push_back(std::make_unique<AudioParameterBool>(
-        ParameterID{ids::reactiveLoad, 3}, "Reactive Speaker Load", false));
+        ParameterID{ids::reactiveLoad, 3}, "Reactive Speaker Load", true));
 
     params.push_back(std::make_unique<AudioParameterBool>(
         ParameterID{ids::send, 4}, "Separate Reverb Send", false));
-    params.push_back(std::make_unique<AudioParameterFloat>(
-        ParameterID{ids::wetOutput, 6}, "Reverb Output", NormalisableRange<float>(-60.f,12.f,.1f),0.f));
     // Mixer rows: the speaker and enclosure model, then four user impulses.
     auto row=[&params](const char* level, const char* mute, const char* flip,
                        const juce::String& name, int version) {
@@ -67,9 +64,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout Rock700Processor::createPara
     // Sag amount 0-10 maps to 0.5-1.5 ohm per half winding. 2.8 = 0.78 ohm, the calibrated value.
     params.push_back(std::make_unique<AudioParameterBool>(ParameterID{ids::sagOn,10},"Power Sag",true));
     params.push_back(std::make_unique<AudioParameterFloat>(
-        ParameterID{ids::sagAmount,10},"Sag Amount",NormalisableRange<float>(0.f,10.f,.1f),2.8f));
+        ParameterID{ids::sagAmount,10},"Sag Amount",NormalisableRange<float>(0.f,10.f,.1f),5.f));
     params.push_back(std::make_unique<AudioParameterFloat>(
-        ParameterID{ids::loadAmount,10},"Speaker Load Amount",NormalisableRange<float>(0.f,100.f,1.f),100.f,
+        ParameterID{ids::loadAmount,10},"Speaker Load Amount",NormalisableRange<float>(0.f,100.f,1.f),50.f,
         juce::AudioParameterFloatAttributes().withLabel("%")));
     return { params.begin(), params.end() };
 }
@@ -93,8 +90,7 @@ rock700::Settings Rock700Processor::readSettings() const {
     s.midD = v(ids::midD);
     s.bassD = v(ids::bassD);
     // Match spring return to the dry path without driving U6A harder.
-    const float wetDb=v(ids::wetOutput);
-    s.reverbOutput=wetDb<=-60.f ? 0.f : juce::Decibels::decibelsToGain(wetDb+15.f);
+    s.returnCalibration=juce::Decibels::decibelsToGain(15.f);
     s.reverb = v(ids::reverb);
     s.powerSagOn = v(ids::sagOn) > 0.5f;
     s.powerSag = .5 + .1*v(ids::sagAmount);
@@ -109,7 +105,12 @@ void Rock700Processor::applyPreset(int index) {
     if (index < 0 || index >= static_cast<int>(list.size())) return;
     const rock700::Settings& s = list[static_cast<size_t>(index)].settings;
 
-    // The cabinet switch is not part of the amp presets, so it is left alone.
+    // Init restores the factory routing and power controls, leaving IRs and mixer intact.
+    if (index==0) {
+        for (auto id : {ids::cabinet,ids::send,ids::sagOn,ids::sagAmount,ids::reactiveLoad,ids::loadAmount})
+            if (auto* p=apvts.getParameter(id))
+                p->setValueNotifyingHost(p->getDefaultValue());
+    }
     auto set = [this](const char* id, float value) {
         if (auto* p = apvts.getParameter(id))
             p->setValueNotifyingHost(p->convertTo0to1(value));
@@ -130,15 +131,18 @@ void Rock700Processor::applyPreset(int index) {
 bool Rock700Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto& out = layouts.getMainOutputChannelSet();
     const auto& in = layouts.getMainInputChannelSet();
-    return in == juce::AudioChannelSet::mono() && out == in &&
-           layouts.outputBuses.size()==2 &&
-           (layouts.outputBuses[1].isDisabled() || layouts.outputBuses[1]==in);
+    // A mono output can leave the other track channel carrying dry input.
+    return layouts.inputBuses.size()==1 && layouts.outputBuses.size()==1
+           && (in==juce::AudioChannelSet::mono() || in==juce::AudioChannelSet::stereo())
+           && out==juce::AudioChannelSet::stereo();
 }
 
 void Rock700Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     samplesPerBlock = juce::jmax(1,samplesPerBlock);
+    rightMix_.reset(sampleRate,.012);
+    rightMix_.setCurrentAndTargetValue(apvts.getRawParameterValue(ids::send)->load()>.5f ? 0.f : 1.f);
     lanes_.setSize(2,samplesPerBlock);
-    ir_.prepare(sampleRate,samplesPerBlock,getTotalNumInputChannels());
+    ir_.prepare(sampleRate,samplesPerBlock,1); // The amp processes the left guitar feed once.
     oversampling_.initProcessing(static_cast<size_t>(samplesPerBlock));
     oversampling_.reset();
 
@@ -155,14 +159,15 @@ void Rock700Processor::releaseResources() {
 void Rock700Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     juce::ScopedNoDenormals noDenormals;
 
-    const bool aux = getChannelCountOfBus(false,1)==1 && buffer.getNumChannels()>1;
+    const bool stereo = getTotalNumOutputChannels()==2 && buffer.getNumChannels()>1;
     if (buffer.getNumChannels() == 0 || buffer.getNumSamples() == 0) return;
 
     auto settings = readSettings();
     const bool cabinet = settings.cabinet;
     const auto gains=ir_.mix(apvts);
     settings.cabinet = false; // the cabinet runs once, at host rate, below
-    settings.separateReverb = aux && apvts.getRawParameterValue(ids::send)->load()>.5f;
+    settings.separateReverb = stereo && apvts.getRawParameterValue(ids::send)->load()>.5f;
+    rightMix_.setTargetValue(settings.separateReverb ? 0.f : 1.f);
     channel_.setSettings(settings);
 
     auto audio = juce::dsp::AudioBlock<float>(buffer).getSubsetChannelBlock(0,1);
@@ -170,9 +175,8 @@ void Rock700Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         const int count = juce::jmin(lanes_.getNumSamples(),buffer.getNumSamples()-offset);
         auto out = audio.getSubBlock(offset,count);
         auto lanes = juce::dsp::AudioBlock<float>(lanes_).getSubBlock(0,count);
-        lanes.clear();
-        lanes.getSubsetChannelBlock(0,1).copyFrom(out);
-        auto up = oversampling_.processSamplesUp(lanes);
+        // Upsample only the mono input. Both output lanes are written below.
+        auto up = oversampling_.processSamplesUp(out);
         auto* dry = up.getChannelPointer(0);
         auto* wet = up.getChannelPointer(1);
         for (size_t i=0; i<up.getNumSamples(); ++i) {
@@ -181,14 +185,22 @@ void Rock700Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
             wet[i]=static_cast<float>(send);
         }
         oversampling_.processSamplesDown(lanes);
-        if (aux) buffer.copyFrom(1,offset,lanes.getChannelPointer(1),count);
         ir_.process(lanes.getSubsetChannelBlock(0,1),out,gains,cabinet);
+        if (stereo) {
+            // The DSP already fades the isolated spring in and out. Fade
+            // the copy of the post-cabinet signal in the opposite direction.
+            auto* right=buffer.getWritePointer(1,offset);
+            const auto* left=out.getChannelPointer(0);
+            const auto* spring=lanes.getChannelPointer(1);
+            for (int i=0;i<count;++i)
+                right[i]=spring[i]+rightMix_.getNextValue()*left[i];
+        }
         offset += count;
     }
 
     const float scale=juce::Decibels::decibelsToGain(-6.f);
     buffer.applyGain(0,0,buffer.getNumSamples(),scale);
-    if (aux) buffer.applyGain(1,0,buffer.getNumSamples(),scale);
+    if (stereo) buffer.applyGain(1,0,buffer.getNumSamples(),scale);
 }
 
 juce::AudioProcessorEditor* Rock700Processor::createEditor() {

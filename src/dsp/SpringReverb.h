@@ -9,7 +9,7 @@
 namespace rock700 {
 
 // 8EB2C1B, schematic 050377. No recorded impulse is used. Voltage at TP12
-// drives U6A, coil current excites three independent round-trip paths.
+// drives U6A, coil current excites three coupled round-trip paths.
 class SpringReverb {
 public:
     static constexpr double inputZ = 800, outputZ = 2575;
@@ -36,9 +36,9 @@ public:
 
         // [E] One-way times and dispersion for the short tank. Decay
         // targets describe a 60 dB loss at low frequency, seconds.
-        paths_[0].prepare(fs, .0267, .000091, .48, 1.85);
-        paths_[1].prepare(fs, .0313, .000102, .52, 2.12);
-        paths_[2].prepare(fs, .0361, .000113, .55, 2.38);
+        paths_[0].prepare(fs, .0267, .000091, .48, 1.85, 5900, .042);
+        paths_[1].prepare(fs, .0313, .000102, .52, 2.12, 6500, .055);
+        paths_[2].prepare(fs, .0361, .000113, .55, 2.38, 7100, .067);
 
         // Pickup inductance and C35. Mechanical and core losses are
         // represented by a loaded Q estimate, not by DC coil resistance alone.
@@ -70,8 +70,13 @@ public:
         const double v = tp12 * (100./110.) * (1.2/1.35042671);
         tp13_ = u6a_.process(send_.process(v));
         const double force = current_.process(tp13_-v);
+        // Estimated soft saturation of the transducer, unity slope at zero.
+        const double excitation = force/std::sqrt(1.+.16*force*force);
         double wet = 0;
-        for (auto& p : paths_) wet += p.process(force);
+        for (auto& p : paths_) wet += p.process(excitation);
+        // Weak coupling at the drive end. Rotations conserve reflected energy.
+        rotate(paths_[0].reflected,paths_[1].reflected,.046);
+        rotate(paths_[1].reflected,paths_[2].reflected,-.038);
         // [E] Electromechanical transfer at the pickup is unknown.
         const double pickup = pickup_.process(wet / 3) * .004;
         tp14_ = u6b_.process(recovery_.process(pickup));
@@ -112,43 +117,59 @@ private:
         }
     };
 
+    static void rotate(double& a,double& b,double sine) noexcept {
+        const double cosine=std::sqrt(1.-sine*sine);
+        const double x=a;
+        a=cosine*x-sine*b;
+        b=sine*x+cosine*b;
+    }
+
     struct Spring {
         Delay forward, backward;
-        std::array<Delay,6> dispersion;
+        std::array<Delay,8> dispersion;
+        double filtered=0, bass=0, bassRate=0, bassLoss=0;
         double g=0, feedback=0, damping=0, reflected=0;
-        void prepare(double fs,double seconds,double scatter,double coeff,double t60) {
+        void prepare(double fs,double seconds,double scatter,double coeff,double t60,double cutoff,double loss) {
             g = coeff;
             const int n = static_cast<int>(std::round(fs*seconds));
             forward.prepare(n);
             backward.prepare(n);
             double samples = 2.*n;
-            for (int i=0; i<6; ++i) {
-                const int m = std::max(1,static_cast<int>(std::round(fs*scatter*(.85+.06*i))));
+            // Two groups per direction with distinct dispersion peaks.
+            constexpr double spacing[]{.74,1.08,1.43,.91, .82,1.16,1.34,.97};
+            for (int i=0; i<8; ++i) {
+                const int m=std::max(1,int(std::round(fs*scatter*.63*spacing[i])));
                 dispersion[i].prepare(m);
-                // DC group delay of (g+z^-m)/(1+g*z^-m).
-                samples += m*(1-g)/(1+g);
+                const double a=coefficient(i);
+                samples += m*(1-a)/(1+a);
             }
-            damping = std::exp(-2*design::kPi*7200/fs);
-            samples += damping/(1-damping);
+            bassLoss=loss;
+            bassRate=1-std::exp(-2*design::kPi*240/fs);
+            damping=std::exp(-2*design::kPi*cutoff/fs);
+            samples += 1+damping/(1-damping);
             feedback = std::pow(.001,samples/(fs*t60));
         }
         void reset() noexcept {
             forward.reset(); backward.reset();
             for (auto& d : dispersion) d.reset();
-            reflected=0;
+            filtered=bass=reflected=0;
         }
+        double coefficient(int i) const noexcept { return (i&2) ? g*.68 : g; }
         double scatter(double x,int start) noexcept {
-            for (int i=start; i<start+3; ++i) {
+            for (int i=start; i<start+4; ++i) {
+                const double a=coefficient(i);
                 auto& d = dispersion[i];
-                const double w = x - g*d.read();
-                x = d.tick(w) + g*w;
+                const double w = x - a*d.read();
+                x = d.tick(w) + a*w;
             }
             return x;
         }
         double process(double x) noexcept {
             const double arrival = scatter(forward.tick(x+feedback*reflected),0);
-            const double returning = scatter(backward.tick(arrival),3);
-            reflected += (1-damping)*(returning-reflected);
+            const double returning = scatter(backward.tick(arrival),4);
+            bass += bassRate*(returning-bass);
+            filtered += (1-damping)*(returning-bassLoss*bass-filtered);
+            reflected=filtered;
             return arrival;
         }
     };

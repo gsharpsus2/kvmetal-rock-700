@@ -153,9 +153,9 @@ static bool checkShape() {
 }
 
 static juce::AudioBuffer<float> render(Rock700Processor& amp, int length=8192) {
-    amp.setPlayConfigDetails(1,1,48000.,97);
+    amp.setPlayConfigDetails(2,2,48000.,97);
     amp.prepareToPlay(48000,97);
-    juce::AudioBuffer<float> audio(1,length);
+    juce::AudioBuffer<float> audio(2,length);
     audio.clear();
     audio.setSample(0,0,.1f);
     juce::MidiBuffer midi;
@@ -256,7 +256,7 @@ static bool checkMixer() {
     amp.setStateInformation(legacy.getData(),int(legacy.getSize()));
     auto has=[&](const char* id,float v) { return std::abs(state.getRawParameterValue(id)->load()-v)<.001f; };
     if (!has(ids::modelLevel,0) || !has(ids::modelMute,0) || !has(ids::sagAmount,5)
-        || !has(ids::sagOn,1) || !has(ids::loadAmount,100)) return false;
+        || !has(ids::sagOn,1) || !has(ids::loadAmount,50)) return false;
     for (int i=0;i<4;++i) if (amp.impulseName(i).isNotEmpty()) return false;
 
     // The page loads a real WAV and shows its name.
@@ -305,9 +305,9 @@ static bool checkAdditional() {
         change(amp,ids::gain,10);
         change(amp,ids::volumeD,10);
         for (auto [id,value] : settings) change(amp,id,float(value));
-        amp.setPlayConfigDetails(1,1,48000,256);
+        amp.setPlayConfigDetails(2,2,48000,256);
         amp.prepareToPlay(48000,256);
-        juce::AudioBuffer<float> audio(1,24000);
+        juce::AudioBuffer<float> audio(2,24000);
         for (int n=0;n<24000;++n) audio.setSample(0,n,.2f*float(std::sin(n*.0131)));
         juce::MidiBuffer midi;
         amp.processBlock(audio,midi);
@@ -328,7 +328,7 @@ static bool checkAdditional() {
         mid=std::max(mid,double(std::abs(half.getSample(0,n)-.5f*(resistor.getSample(0,n)+full.getSample(0,n)))));
     const auto stiff=play({{ids::sagOn,0}});
     const auto weak=play({{ids::sagAmount,10}});
-    const auto normal=play({});
+    const auto normal=play({{ids::sagAmount,2.8}});
     std::printf("Load 0%% vs off %.2g, 100%% vs off %.4f, 50%% from midpoint %.2g; sag off %.4f, sag 10 %.4f\n",
                 distance(none,resistor),distance(full,resistor),mid,distance(stiff,normal),distance(weak,normal));
     return distance(none,resistor)==0 && distance(full,resistor)>.01 && mid<1e-6
@@ -339,8 +339,8 @@ static bool checkAdditional() {
 static void benchmark() {
     Rock700Processor amp;
     juce::MidiBuffer midi;
-    juce::AudioBuffer<float> block(1,128);
-    amp.setPlayConfigDetails(1,1,48000,128);
+    juce::AudioBuffer<float> block(2,128);
+    amp.setPlayConfigDetails(2,2,48000,128);
     for (int drive : {0,1}) {
         change(amp,ids::drive,static_cast<float>(drive));
         amp.prepareToPlay(48000,128);
@@ -371,9 +371,9 @@ static double transition(const char* id, float target) {
     change(amp,ids::cabinet,0);
     change(amp,ids::reverb,0);
     if (std::strcmp(id,ids::loadAmount)==0) change(amp,ids::reactiveLoad,1);
-    amp.setPlayConfigDetails(1,1,48000,128);
+    amp.setPlayConfigDetails(2,2,48000,128);
     amp.prepareToPlay(48000,128);
-    juce::AudioBuffer<float> block(1,128);
+    juce::AudioBuffer<float> block(2,128);
     juce::MidiBuffer midi;
     double prev=0, peak=0;
     for (int n=0; n<110; ++n) {
@@ -395,10 +395,10 @@ static double transition(const char* id, float target) {
 // subdivision. Reversals at 256 frames interrupt the 12 ms fades.
 static std::vector<float> automated(int blockSize, int rate) {
     Rock700Processor amp;
-    amp.setPlayConfigDetails(1,1,rate,blockSize);
+    amp.setPlayConfigDetails(2,2,rate,blockSize);
     change(amp,ids::cabinet,0);
     amp.prepareToPlay(rate,blockSize);
-    juce::AudioBuffer<float> block(1,blockSize);
+    juce::AudioBuffer<float> block(2,blockSize);
     juce::MidiBuffer midi;
     std::vector<float> result;
     for (int event=0; event<48; ++event) {
@@ -426,7 +426,7 @@ static std::vector<float> automated(int blockSize, int rate) {
 
 // Synthetic plucked chord, same peak and phases for both channels.
 static int levels() {
-    juce::AudioBuffer<float> audio(1,48000);
+    juce::AudioBuffer<float> audio(2,48000);
     std::vector<float> chord(48000);
     for (int i=0;i<48000;++i) {
         const double t=i/48000.;
@@ -458,30 +458,24 @@ static int levels() {
         amp.releaseResources();
     }
     auto layout=amp.getBusesLayout();
-    layout.outputBuses.set(1,juce::AudioChannelSet::mono());
+    layout.outputBuses.set(0,juce::AudioChannelSet::stereo());
     if (!amp.setBusesLayout(layout)) return 34;
+    std::printf("Reported latency %d samples\n",amp.getLatencySamples());
     amp.applyPreset(0);
     change(amp,ids::send,1);
     juce::AudioBuffer<float> test(2,48000);
-    // OUTPUT moves the wet level dB for dB. The wet/dry offset depends on
-    // the cabinet in the dry path, so only its consistency is checked.
-    double offset[2]{std::nan(""),std::nan("")};
-    for (int drive : {0,1}) for (float db : {-60.f,-30.f,0.f,12.f}) {
+    for (int drive : {0,1}) for (float level : {0.f,5.f,10.f}) {
         change(amp,ids::drive,float(drive));
-        change(amp,ids::wetOutput,db);
+        change(amp,ids::reverb,level);
         amp.prepareToPlay(48000,128);
         test.clear();
         test.copyFrom(0,0,chord.data(),48000,.25f/norm);
         amp.processBlock(test,midi);
         const double dry=test.getRMSLevel(0,0,48000), wet=test.getRMSLevel(1,0,48000);
-        std::printf("Spring drive %d Output %.0f wet/dry %.2f dB peak %.3f\n",
-                    drive,db,20*std::log10(wet/dry),test.getMagnitude(1,0,48000));
-        if (db==-60.f && wet!=0) return 35;
-        if (db>-60.f) {
-            const double o=20*std::log10(wet/dry)-db;
-            if (std::isnan(offset[drive])) offset[drive]=o;
-            if (!(std::abs(o-offset[drive])<.1 && o>-30 && o<-10)) return 36;
-        }
+        const double ratio=wet/dry;
+        std::printf("Spring drive %d Reverb %.0f wet/dry %.2f dB\n",drive,level,20*std::log10(ratio));
+        if (level==0 && wet!=0) return 35;
+        if (level>0 && !(ratio>.03*level/5 && ratio<.32*level/5)) return 36;
         amp.releaseResources();
     }
     // Init through the built-in model: Drive is about 4.9 dB louder than
@@ -492,7 +486,28 @@ static int levels() {
 int main(int argc, char** argv) {
     if (argc>1 && std::strcmp(argv[1],"--levels")==0) return levels();
     juce::ScopedJuceInitialiser_GUI init;
-    // --snapshot file.png draws the Cabinet tab with two impulses and Additional open.
+    if (argc>3 && std::strcmp(argv[1],"--panel")==0) {
+        Rock700Processor amp;
+        change(amp,ids::drive,float(std::atoi(argv[2])!=0));
+        change(amp,ids::send,float(std::atoi(argv[2])==3));
+        Rock700Editor editor(amp);
+        if (std::atoi(argv[2])==2)
+            for (auto* c : editor.getChildren())
+                if (auto* b=dynamic_cast<juce::TextButton*>(c); b && b->getButtonText()=="?")
+                    b->onClick();
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());
+        if (std::atoi(argv[2])==2) {
+            auto* popup=editor.getChildComponent(editor.getNumChildComponents()-1);
+            if (!popup->isVisible() || !popup->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))
+                || popup->isVisible()) return 46;
+        }
+        juce::File file(juce::File::getCurrentWorkingDirectory().getChildFile(argv[3]));
+        juce::FileOutputStream out(file);
+        out.setPosition(0);
+        out.truncate();
+        return juce::PNGImageFormat().writeImageToStream(image,out) ? 0 : 1;
+    }
+    // --snapshot file.png draws the Cabinet tab with two impulses.
     if (argc>2 && std::strcmp(argv[1],"--snapshot")==0) {
         Rock700Processor amp;
         for (int i : {0,2}) {
@@ -503,9 +518,6 @@ int main(int argc, char** argv) {
         change(amp,ids::flips[2],1);
         CabinetPage page(amp);
         page.setSize(1000,240);
-        for (auto* child : page.getChildren())
-            if (auto* toggle=dynamic_cast<juce::ToggleButton*>(child); toggle && toggle->getButtonText()=="Additional")
-                toggle->setToggleState(true,juce::sendNotificationSync);
         const auto image=page.createComponentSnapshot(page.getLocalBounds(),true,1.f);
         juce::File file(juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]));
         file.deleteFile();
@@ -548,10 +560,30 @@ int main(int argc, char** argv) {
     auto has = [&](const char* id, float v) {
         return std::abs(amp.apvts.getRawParameterValue(id)->load() - v) < .001f;
     };
+    {
+        const auto layout=amp.getBusesLayout();
+        if (layout.getMainInputChannelSet()!=juce::AudioChannelSet::stereo() || layout.outputBuses.size()!=1 || layout.getMainOutputChannelSet()!=juce::AudioChannelSet::stereo()) return 20;
+    }
     if (amp.apvts.getParameter("outputDb")!=nullptr) return 19;
     for (const char* id : {"cabinetMic","rocEnclosure","ir2Source"})
         if (amp.apvts.getParameter(id)!=nullptr) return 25;
-    if (!has(ids::cabinet,1) || !has(ids::modelLevel,0) || !has(ids::reactiveLoad,0)) return 11;
+    auto isInit=[&] {
+        for (auto id : {ids::volumeN,ids::trebleN,ids::midN,ids::bassN,ids::gain,ids::volumeD,
+                        ids::trebleD,ids::midD,ids::bassD,ids::reverb,ids::sagAmount})
+            if (!has(id,5)) return false;
+        return has(ids::cabinet,1) && has(ids::reactiveLoad,1) && has(ids::loadAmount,50)
+            && has(ids::sagOn,1) && has(ids::drive,0) && has(ids::send,0);
+    };
+    if (!isInit() || !has(ids::modelLevel,0)) return 45;
+    amp.applyPreset(6);
+    set(ids::send,1);
+    set(ids::cabinet,0);
+    set(ids::sagOn,0);
+    set(ids::reactiveLoad,0);
+    set(ids::loadAmount,100);
+    set(ids::sagAmount,10);
+    amp.applyPreset(0);
+    if (!isInit()) return 11;
     set(ids::reactiveLoad,1);
     set(ids::sagAmount,4.4f);
     set(ids::sagOn,0);
@@ -582,9 +614,9 @@ int main(int argc, char** argv) {
     // convolved once, including oversampling and the final output trim.
     auto render = [&](bool enabled) {
         set(ids::cabinet,enabled ? 1.f : 0.f);
-        amp.setPlayConfigDetails(1,1,48000.,256);
+        amp.setPlayConfigDetails(2,2,48000.,256);
         amp.prepareToPlay(48000.,256);
-        juce::AudioBuffer<float> audio(1,8192);
+        juce::AudioBuffer<float> audio(2,8192);
         audio.clear();
         audio.setSample(0,0,.12f);
         juce::MidiBuffer midi;
@@ -621,29 +653,46 @@ int main(int argc, char** argv) {
         if (!(energy>1e-9 && diff<energy*1e-9)) return 14;
     }
     auto layout=amp.getBusesLayout();
+
+    layout.outputBuses.set(0,juce::AudioChannelSet::mono());
+    if (amp.setBusesLayout(layout)) return 50;
     layout.outputBuses.set(0,juce::AudioChannelSet::stereo());
-    if (amp.setBusesLayout(layout)) return 20;
-    layout=amp.getBusesLayout();
-    for (int channels : {1,2}) {
-        layout.outputBuses.set(1,channels==2 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::disabled());
+    for (int inputs : {1,2}) {
+        layout.inputBuses.set(0,inputs==2 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono());
         if (!amp.setBusesLayout(layout)) return 21;
         set(ids::send,0);
         for (double fs : {44100.,48000.,96000.}) {
-            if (channels==2) {
-                // Play a burst during mute/bypass. Only mute should retain it.
-                auto recall=[&](bool bypass) {
+            {
+                // Switch live with a silent spring to isolate the right dry copy.
+                set(ids::reverb,0);
+                set(ids::send,0);
+                amp.prepareToPlay(fs,97);
+                juce::MidiBuffer midi;
+                for (int split : {0,1,0}) {
+                    set(ids::send,float(split));
+                    juce::AudioBuffer<float> b(2,int(.05*fs));
+                    b.clear();
+                    for (int i=0;i<b.getNumSamples();++i)
+                        b.setSample(0,i,.04f*std::sin(.07f*i));
+                    if (inputs==2) b.copyFrom(1,0,b,0,0,b.getNumSamples());
+                    amp.processBlock(b,midi);
+                    if (b.getMagnitude(0,0,b.getNumSamples())<1e-5f) return 48;
+                    for (int i=b.getNumSamples()/2;i<b.getNumSamples();++i)
+                        if (b.getSample(1,i)!=(split ? 0.f : b.getSample(0,i))) return 49;
+                }
+                amp.releaseResources();
+                // Excitation while R75 is closed must survive reopening.
+                auto recall=[&]() {
                     set(ids::drive,0);
                     set(ids::send,1);
                     set(ids::reverb,10);
-                    set(ids::wetOutput,0);
                     amp.prepareToPlay(fs,128);
                     juce::MidiBuffer events;
                     const int n=int(fs*.05);
                     juce::AudioBuffer<float> buf(2,n);
                     buf.clear();
                     amp.processBlock(buf,events);
-                    if (bypass) set(ids::reverb,0);
-                    else set(ids::wetOutput,-60);
+                    set(ids::reverb,0);
                     buf.clear();
                     amp.processBlock(buf,events);
                     buf.clear();
@@ -652,7 +701,6 @@ int main(int argc, char** argv) {
                     amp.processBlock(buf,events);
                     if (buf.getMagnitude(1,0,n)!=0) return -1.f;
                     set(ids::reverb,10);
-                    set(ids::wetOutput,0);
                     float peak=0;
                     for (int block=0;block<4;++block) {
                         buf.clear();
@@ -662,9 +710,7 @@ int main(int argc, char** argv) {
                     amp.releaseResources();
                     return peak;
                 };
-                const float bypassed=recall(true), muted=recall(false);
-                std::printf("Spring recall %.0f Hz bypass %.9f mute %.6f\n",fs,bypassed,muted);
-                if (!(bypassed>=0 && muted>1e-5f && bypassed<muted*.001f)) return 37;
+                if (!(recall()>1e-5f)) return 37;
             }
             auto spring=[&](float level, float split) {
                 set(ids::send,split);
@@ -673,29 +719,30 @@ int main(int argc, char** argv) {
                 set(ids::volumeN,5);
                 set(ids::cabinet,1);
                 amp.prepareToPlay(fs,512);
-                juce::AudioBuffer<float> signal(channels,static_cast<int>(fs*.35));
+                juce::AudioBuffer<float> signal(2,static_cast<int>(fs*.35));
                 signal.clear();
                 for (int i=0;i<1024;++i) signal.setSample(0,i,.03f*std::sin(i*.05f));
                 juce::MidiBuffer events;
+                // REAPER can put the same mono item on both track channels.
+                if (inputs==2) signal.copyFrom(1,0,signal,0,0,signal.getNumSamples());
                 amp.processBlock(signal,events);
                 amp.releaseResources();
                 return signal;
             };
             auto clean=spring(0,0), mixed=spring(10,0), sent=spring(10,1);
-            set(ids::wetOutput,-60);
-            auto muted=spring(10,1);
-            set(ids::wetOutput,0);
-            if (channels==2 && muted.getMagnitude(1,0,muted.getNumSamples())!=0) return 27;
+            auto muted=spring(0,1);
+            if (muted.getMagnitude(1,0,muted.getNumSamples())!=0) return 27;
             double diff=0;
             for (int n=0;n<sent.getNumSamples();++n) {
                 if (std::abs(muted.getSample(0,n)-clean.getSample(0,n))>1e-6f) return 28;
-                float expected=(channels==2 ? clean : mixed).getSample(0,n);
+                float expected=clean.getSample(0,n);
                 if (!(std::abs(sent.getSample(0,n)-expected)<1e-6f)) return 22;
+                if (mixed.getSample(1,n)!=mixed.getSample(0,n)) return 47;
                 diff+=std::abs(clean.getSample(0,n)-mixed.getSample(0,n));
             }
             if (!(diff>1e-5)) return 23;
-            if (channels==2 && (!(sent.getMagnitude(1,0,sent.getNumSamples())>1e-7f)
-                || mixed.getMagnitude(1,0,mixed.getNumSamples())!=0)) return 24;
+            if ((!(sent.getMagnitude(1,0,sent.getNumSamples())>1e-7f)
+                || sent.getMagnitude(1,0,1024)!=0)) return 24;
             set(ids::send,0);
             amp.prepareToPlay(fs,512);
             juce::MidiBuffer midi;
@@ -706,20 +753,20 @@ int main(int argc, char** argv) {
                 set(ids::cabinet, static_cast<float>(preset%2));
                 double energy = 0;
                 for (int n : {32,128,512,97,1,512,1025}) {
-                    juce::AudioBuffer<float> buf(channels,n);
+                    juce::AudioBuffer<float> buf(2,n);
                     buf.clear();
                     buf.setSample(0,0,.05f);
                     amp.processBlock(buf,midi);
                     for (int i = 0; i < n; ++i) {
                         const float v = buf.getSample(0,i);
                         if (!std::isfinite(v) || std::abs(v)>1.f) return 3;
-                        if (channels==2 && buf.getSample(1,i)!=0.f) return 4;
+                        if (buf.getSample(1,i)!=v) return 4;
                         energy += v*v;
                     }
                 }
                 if (energy < 1e-12) return 5;
             }
-            std::printf("PASS %d channels, %.0f Hz, all presets, variable blocks\n",channels,fs);
+            std::printf("PASS %d in / 2 out, %.0f Hz, all presets, variable blocks\n",inputs,fs);
             amp.releaseResources();
         }
     }
