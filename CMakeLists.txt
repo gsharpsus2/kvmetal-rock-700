@@ -3,6 +3,8 @@ project(KVMetalRock700 VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static MSVC runtime: the VST3 and the app run without the VC++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(ROCK700_BUILD_TESTS "Build the standalone DSP test" ON)
 

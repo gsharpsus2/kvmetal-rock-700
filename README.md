@@ -15,6 +15,17 @@ values. Others are estimates, marked `[E]` in the code.
 > The original service and owner's manuals are copyrighted and are **not** in
 > this repository. Numbers were transcribed for the model.
 
+## Download
+
+Ready builds (Windows x64) are on the GitHub Releases page:
+
+- `KVMetal-Rock-700-VST3-x64.zip`: unzip and copy the `KVMetal Rock 700.vst3`
+  folder to `C:\Program Files\Common Files\VST3\`.
+- `KVMetal-Rock-700-Standalone-x64.zip`: the standalone app, no DAW needed.
+
+Both are linked with the static MSVC runtime, so the VC++ redistributable is not
+needed.
+
 ## Build
 
 Requirements: Windows, Visual Studio 2022 Build Tools (C++), CMake 3.22+, Ninja.
@@ -24,11 +35,12 @@ build: the cabinet is modelled, and impulse responses are loaded at run time.
 ```bat
 :: from a vcvars64 prompt (VS 2022 BuildTools)
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -S . -B build
-cmake --build build --target KVMetalRock700_VST3
+cmake --build build --target KVMetalRock700_VST3 KVMetalRock700_Standalone
 ```
 
 Output: `build/KVMetalRock700_artefacts/Release/VST3/KVMetal Rock 700.vst3`.
 Copy it to `C:\Program Files\Common Files\VST3\` to make it visible to hosts.
+The standalone app is in `build/KVMetalRock700_artefacts/Release/Standalone/`.
 
 DSP tests (no JUCE, no DAW needed):
 
