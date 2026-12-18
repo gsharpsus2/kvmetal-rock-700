@@ -1,5 +1,7 @@
 # KVMetal Rock 700
 
+![KVMetal Rock 700 amp panel with the Init preset selected](docs/amp-panel.png)
+
 A VST3 guitar amp: Normal channel, Tube Drive channel, spring reverb, power
 section, a modelled speaker and cabinet, and four slots for your own impulse
 responses.
